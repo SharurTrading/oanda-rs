@@ -6,7 +6,6 @@ rust-version = "1.95"
 license = "MIT-0"
 description = "An async, provider-native Rust client for OANDA's v20 REST API"
 repository = "https://github.com/SharurTrading/oanda-rs"
-homepage = "https://github.com/SharurTrading/oanda-rs"
 documentation = "https://docs.rs/oanda-client"
 readme = "README.md"
 keywords = ["oanda", "trading", "forex", "api-client"]

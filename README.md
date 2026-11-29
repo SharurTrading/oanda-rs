@@ -11,7 +11,7 @@ SPDX-License-Identifier: MIT-0
 [![MSRV: Rust 1.95.0](https://img.shields.io/badge/MSRV-Rust%201.95.0-blue.svg?logo=rust)](https://github.com/SharurTrading/oanda-rs/blob/main/rust-toolchain.toml)
 [![license: MIT-0](https://img.shields.io/badge/license-MIT--0-blue.svg)](https://github.com/SharurTrading/oanda-rs/blob/main/LICENSE)
 [![v20 operations: 32/32 typed](https://img.shields.io/badge/v20%20operations-32%2F32%20typed-brightgreen.svg)](https://github.com/SharurTrading/oanda-rs/blob/main/docs/coverage.json)
-[![Offline tests: 152 passed locally](https://img.shields.io/badge/offline%20tests-152%20passed%20locally-brightgreen.svg)](#testing-status)
+[![Offline tests: 153 passed locally](https://img.shields.io/badge/offline%20tests-153%20passed%20locally-brightgreen.svg)](#testing-status)
 [![Practice probes: 3 passed on 2026-09-25](https://img.shields.io/badge/Practice%20probes-3%20passed%20%7C%202026--09--25-brightgreen.svg)](#testing-status)
 [![Practice observations: recorded October 2026](https://img.shields.io/badge/Practice%20observations-recorded%20October%202026-blue.svg)](https://github.com/SharurTrading/oanda-rs/blob/main/docs/behaviour-guide.md)
 
@@ -29,8 +29,11 @@ adapter is outside this repository.
 The project is licensed under [MIT No Attribution (MIT-0)](https://github.com/SharurTrading/oanda-rs/blob/main/LICENSE). The minimum supported Rust
 version is **1.95.0**.
 
-Version **4.1.0** follows Semantic Versioning. It adds `Error::StreamRecordLoss { cause }`, an additive
-variant on the `#[non_exhaustive]` error enum that requires no downstream source changes. The 4.0.0
+Version **5.0.0** follows Semantic Versioning. It moves the timestamp surface to `jiff::Timestamp`:
+`Timestamp::new`, `Timestamp::into_inner` and the `From` conversion change type, and
+`InvalidTimestamp` gains the `LeapSecond` variant, so code on those surfaces needs downstream
+source changes ([Upgrading from 4.x](#upgrading-from-4x)). It also adds `ClientBuilder::wall_clock`
+for applications that supply the UTC clock used to interpret an HTTP-date `Retry-After`. The 4.0.0
 error-surface changes (typed redirects and response diagnostics on every HTTP answer reported as an
 error) are covered by [Upgrading from 3.x](#upgrading-from-3x). Public API changes
 that require downstream source changes use a new major version; additive APIs and fixes use
@@ -63,20 +66,40 @@ fallbacks and swallowed failures, with a disposition for every candidate.
 ## Installation
 
 ```sh
-cargo add oanda-client@4
+cargo add oanda-client@5
 ```
 
 Or add the current major release directly:
 
 ```toml
 [dependencies]
-oanda-client = "4"
+oanda-client = "5"
 ```
 
 The complete public API is available on [docs.rs](https://docs.rs/oanda-client).
 
 The crate uses Rust edition 2024 and exposes capability modules for accounts, orders, trades,
 positions, transactions, pricing, instruments, transport, and primitives.
+
+## Upgrading from 4.x
+
+Version 5 changes the timestamp surface. Review the full
+[5.0.0 changelog](https://github.com/SharurTrading/oanda-rs/blob/main/CHANGELOG.md#500---2026-11-29)
+before upgrading. Code that only reads `Timestamp` through `Display`, equality, ordering or the
+typed request and response fields compiles unchanged: the wire accepts RFC3339 and exact signed
+Unix decimals and continues to write UTC with nine fractional digits.
+
+| 4.x usage | 5.0.0 migration |
+| --- | --- |
+| Construct a `Timestamp` from `chrono::DateTime<Utc>` with `Timestamp::new` or `From` | Pass a `jiff::Timestamp` instead; the crate no longer exposes `chrono` types |
+| Read a `Timestamp` with `into_inner()` as `chrono::DateTime<Utc>` | Read a `jiff::Timestamp` instead |
+| Exhaustively match `InvalidTimestamp` | Handle the added `InvalidTimestamp::LeapSecond` variant or end the pattern with `..`; a leap-second input is refused instead of silently shifted to second 59 |
+
+The release also adds `ClientBuilder::wall_clock`, which lets an application supply the UTC clock
+used to interpret an HTTP-date `Retry-After`. Cooldown deadlines remain monotonic and existing
+callers need no change.
+
+A 3.x caller applies the 4.0.0 migration below first.
 
 ## Upgrading from 3.x
 
@@ -327,16 +350,16 @@ and traffic on the same egress address.
 ## Testing status
 
 The badges distinguish deterministic test results, documented API coverage, and dated
-Practice observations. The [successful CI run on 2026-11-03](https://github.com/SharurTrading/oanda-rs/actions/runs/41536740196)
-at [commit `627cacc`](https://github.com/SharurTrading/oanda-rs/commit/627cacc961d862ea10a0e0b5ca271be8c3ae9381)
-passed 152 Rust tests and left 3 live probes ignored. The current
-local suite passes the same **152 credential-free Rust tests, including three README doctests** with **3 live probes ignored**. The static
+Practice observations. The [successful CI run on 2026-11-28](https://github.com/SharurTrading/oanda-rs/actions/runs/46092783835)
+at [commit `b8acf00`](https://github.com/SharurTrading/oanda-rs/commit/b8acf00300d07e4cace31f3afd80a6430cca6bd6)
+passed 153 Rust tests and left 3 live probes ignored. The current
+local suite passes the same **153 credential-free Rust tests, including three README doctests** with **3 live probes ignored**. The static
 test-count badge records the local suite; it is not a count of operations or authenticated venue
 tests.
 
 | Evidence | Verified scope | Result and date |
 | --- | --- | --- |
-| Credential-free Rust tests | Unit and synthetic loopback tests, including the checks below | 149 unit/integration tests and 3 README doctests passed locally on 2026-11-03 and in the linked CI run of the same day; 3 live probes ignored |
+| Credential-free Rust tests | Unit and synthetic loopback tests, including the checks below | 150 unit/integration tests and 3 README doctests passed locally on 2026-11-29 and in the linked CI run of 2026-11-28; 3 live probes ignored |
 | Coverage ledger | 30 REST operations, 2 streams and 168 named definitions | 32/32 operations and 168/168 definitions marked tested by the offline ledger check in that run |
 | Authenticated read-only Practice probes | Account list and summary, EUR/USD pricing, and one record from each stream | 3 passed on 2026-09-25, as recorded in the [probe notes](https://github.com/SharurTrading/oanda-rs/blob/main/docs/coverage.md#authenticated-probes) |
 | Practice observations while building an integration | Order fills in both account modes, stream open behaviour and timing, transaction-stream fill and replace events, P/L precision | Recorded October 2026 with per-fact source tags in the [behaviour guide](https://github.com/SharurTrading/oanda-rs/blob/main/docs/behaviour-guide.md); small-sample observations, untested on Live |

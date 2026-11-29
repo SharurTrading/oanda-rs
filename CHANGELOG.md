@@ -10,6 +10,17 @@ first public release.
 
 ## [Unreleased]
 
+## [5.0.0] - 2026-11-29
+
+This major release moves the timestamp surface from `chrono::DateTime<Utc>` to
+`jiff::Timestamp`: `Timestamp::new`, `Timestamp::into_inner` and the `From` conversion
+change type, and `InvalidTimestamp` gains the `LeapSecond` variant. It adds the `jiff`
+dependency and drops `chrono` from the direct dependency tree. Code that constructs,
+unwraps or exhaustively matches these surfaces needs source changes; the wire format is
+unchanged. See the
+[4.x upgrade guide](https://github.com/SharurTrading/oanda-rs#upgrading-from-4x) for
+downstream changes.
+
 - Breaking. `Timestamp::new`, `Timestamp::into_inner`, and the `From` conversion now
   use `jiff::Timestamp`. The wire accepts RFC3339 and exact signed Unix decimals and
   continues to write UTC with nine fractional digits. Leap seconds return
@@ -173,6 +184,7 @@ for downstream changes.
   exchange). Lockfile-only: the published crate never pins transitive versions, so consumers
   resolve the fixed rustls through their own lockfiles.
 
+[5.0.0]: https://github.com/SharurTrading/oanda-rs/compare/v4.1.0...v5.0.0
 [4.1.0]: https://github.com/SharurTrading/oanda-rs/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/SharurTrading/oanda-rs/compare/v3.0.0...v4.0.0
 [3.0.0]: https://github.com/SharurTrading/oanda-rs/compare/v2.0.0...v3.0.0

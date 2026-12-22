@@ -3,6 +3,7 @@
 
 //! Exact closeout quantities and the provider's symbolic closeout instructions.
 
+use crate::decimal_wire::parse_exact;
 use crate::validation::Validate;
 use crate::{Error, Result};
 use rust_decimal::Decimal;
@@ -48,7 +49,7 @@ impl<'de> Deserialize<'de> for TradeCloseoutUnits {
         let value = String::deserialize(deserializer)?;
         match value.as_str() {
             "ALL" => Ok(Self::All),
-            _ => Decimal::from_str_exact(&value)
+            _ => parse_exact(&value)
                 .map(Self::Units)
                 .map_err(serde::de::Error::custom),
         }
@@ -71,7 +72,7 @@ impl<'de> Deserialize<'de> for PositionCloseoutUnits {
         match value.as_str() {
             "ALL" => Ok(Self::All),
             "NONE" => Ok(Self::None),
-            _ => Decimal::from_str_exact(&value)
+            _ => parse_exact(&value)
                 .map(Self::Units)
                 .map_err(serde::de::Error::custom),
         }

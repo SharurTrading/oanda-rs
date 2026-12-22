@@ -415,7 +415,7 @@ impl Client {
     ) -> Result<HttpStream<PriceStreamEvent>> {
         let path = format!(
             "/v3/accounts/{}/pricing/stream",
-            crate::client::segment(account.as_str())
+            crate::client::segment(account.as_str())?
         );
         self.open_http_stream(Operation::StreamPricing, &path, Some(query), decode_price)
             .await
@@ -432,7 +432,7 @@ impl Client {
     ) -> Result<HttpStream<TransactionStreamEvent>> {
         let path = format!(
             "/v3/accounts/{}/transactions/stream",
-            crate::client::segment(account.as_str())
+            crate::client::segment(account.as_str())?
         );
         self.open_http_stream(
             Operation::StreamTransactions,

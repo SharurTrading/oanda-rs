@@ -10,6 +10,15 @@ first public release.
 
 ## [Unreleased]
 
+- Breaking: an operation refuses an account, order, trade, transaction or instrument identifier
+  that is `.` or `..` when its request path would name it, with the new
+  `Error::InvalidIdentifier(InvalidId)`. No request is sent, no request capacity is used and the
+  account is not fenced. A URL resolves these spellings as navigation, so
+  `cancel_order` with the specifier `..` sent `PUT /v3/accounts/{account}/cancel`.
+  `InvalidIdKind` gains the `DotSegment` variant, so code that matches it exhaustively needs a new
+  arm. Constructing an identifier and decoding a reply are unchanged: a reply that contains such
+  an identifier still decodes. Every other identifier keeps its exact path, including `@.`, `@..`
+  and names that contain `/`, `\`, `%`, `?` or `#`, which are percent-encoded.
 - Add `Client::with_payload_capture(max_bytes)`, which derives a client handle and a
   `PayloadReceiver` that delivers the exact bytes of every REST response and stream record,
   including rejections, heartbeats and anything that cannot be decoded, so fields this crate

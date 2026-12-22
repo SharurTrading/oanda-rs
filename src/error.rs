@@ -128,6 +128,9 @@ pub enum Error {
     /// Local input or environment is invalid.
     #[error("invalid client input: {0}")]
     InvalidInput(String),
+    /// An identifier cannot be named in a request path. No request was sent.
+    #[error(transparent)]
+    InvalidIdentifier(#[from] crate::InvalidId),
     /// Local query or stream capacity was exhausted.
     #[error("OANDA request rate capacity exhausted")]
     RateLimited,

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::{fmt, str::FromStr};
 
-/// Why an identifier was rejected at its public construction boundary.
+/// Why an identifier was rejected, at construction or when a request path would name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum InvalidIdKind {
     /// An identity must contain at least one character.
@@ -12,9 +12,15 @@ pub enum InvalidIdKind {
     /// Provider identities cannot contain control characters.
     #[error("identifier contains a control character")]
     ControlCharacter,
+    /// `.` or `..`, which a URL reads as path navigation, would address another resource.
+    ///
+    /// Construction and decoding accept these spellings, so a reply that contains one keeps its
+    /// evidence. An operation refuses one before building a request whose path would name it.
+    #[error("identifier is a relative path segment")]
+    DotSegment,
 }
 
-/// A rejected provider identifier, retained for caller correction without cloning.
+/// A rejected provider identifier, retained for caller correction.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid OANDA identifier: {kind}")]
 pub struct InvalidId {
@@ -23,7 +29,17 @@ pub struct InvalidId {
 }
 
 impl InvalidId {
-    /// The reason construction failed.
+    /// Refuse a spelling that a URL parser resolves away instead of keeping as a path segment.
+    pub(crate) fn refuse_dot_segment(value: &str) -> Result<(), Self> {
+        if matches!(value, "." | "..") {
+            return Err(Self {
+                value: value.to_owned(),
+                kind: InvalidIdKind::DotSegment,
+            });
+        }
+        Ok(())
+    }
+    /// The reason the identifier was rejected.
     #[must_use]
     pub const fn kind(&self) -> InvalidIdKind {
         self.kind
@@ -48,6 +64,9 @@ macro_rules! id_type {
 
         impl $name {
             /// Validate and construct an identifier.
+            ///
+            /// `.` and `..` are accepted here and when decoding a reply. An operation whose
+            /// request path would name one refuses it with [`InvalidIdKind::DotSegment`].
             ///
             /// # Errors
             ///

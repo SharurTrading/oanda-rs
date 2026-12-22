@@ -34,6 +34,18 @@ pub async fn counting_rest_loopback() -> (
     mpsc::UnboundedReceiver<String>,
     tokio::task::JoinHandle<()>,
 ) {
+    recording_rest_loopback("200 OK", r#"{"accounts":[]}"#).await
+}
+
+/// Give every request the same answer. Each request line is observable before its answer is sent.
+pub async fn recording_rest_loopback(
+    status: &'static str,
+    body: &'static str,
+) -> (
+    Url,
+    mpsc::UnboundedReceiver<String>,
+    tokio::task::JoinHandle<()>,
+) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let url = Url::parse(&format!(
         "http://{}/",
@@ -50,13 +62,14 @@ pub async fn counting_rest_loopback() -> (
                     let head = String::from_utf8(request).expect("fixture request");
                     let path = head.lines().next().expect("request line").to_owned();
                     requests.send(path).expect("request observer");
-                    let body = br#"{"accounts":[]}"#;
                     let response = format!(
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{body}",
                         body.len()
                     );
-                    socket.write_all(response.as_bytes()).await.expect("header");
-                    socket.write_all(body).await.expect("body");
+                    socket
+                        .write_all(response.as_bytes())
+                        .await
+                        .expect("response");
                 }
             });
         }

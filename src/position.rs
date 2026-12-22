@@ -42,7 +42,7 @@ impl Client {
         crate::ApiResponse<ListPositionsResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/positions");
         self.execute(RequestParts::new(
             Operation::ListPositions,
@@ -84,7 +84,7 @@ impl Client {
         crate::ApiResponse<ListOpenPositionsResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/openPositions");
         self.execute(RequestParts::new(
             Operation::ListOpenPositions,
@@ -127,8 +127,8 @@ impl Client {
         crate::ApiResponse<PositionDetailsResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let instrument_encoded = crate::client::segment(instrument.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let instrument_encoded = crate::client::segment(instrument.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/positions/{instrument_encoded}");
         self.execute(RequestParts::new(
             Operation::PositionDetails,
@@ -311,8 +311,8 @@ impl Client {
         crate::ApiResponse<ClosePositionResponse>,
         crate::OperationError<ClosePositionRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let instrument_encoded = crate::client::segment(instrument.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let instrument_encoded = crate::client::segment(instrument.as_str())?;
         let path =
             format!("/v3/accounts/{account_id_encoded}/positions/{instrument_encoded}/close");
         self.execute(

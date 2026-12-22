@@ -5,9 +5,9 @@
 
 use crate::validation::Validate;
 use crate::{
-    AccountID, Admission, ClientRequestID, Environment, Error, GenericRejection, Operation,
-    OperationError, PayloadReceiver, RedirectTarget, RequestID, ResponseDiagnostics, Result,
-    Supplied,
+    AccountID, Admission, ClientRequestID, Environment, Error, GenericRejection, InvalidId,
+    Operation, OperationError, PayloadReceiver, RedirectTarget, RequestID, ResponseDiagnostics,
+    Result, Supplied,
     admission::REQUESTS_PER_SECOND,
     models::AcceptDatetimeFormat,
     payload::{PayloadSink, Recording, ResponseBody},
@@ -867,13 +867,18 @@ fn parse_next_page(base: &Url, headers: &reqwest::header::HeaderMap) -> Result<S
     Ok(Supplied::Decoded(url))
 }
 
-pub(crate) fn segment(value: &str) -> String {
+/// Encode one identifier as exactly one segment of a request path.
+///
+/// Encoding keeps every separator, percent sign and space inside the segment. It cannot protect
+/// `.` and `..`: the URL parser resolves them even when they are percent-encoded.
+pub(crate) fn segment(value: &str) -> Result<String> {
     const PATH_SEGMENT: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
         .remove(b'-')
         .remove(b'_')
         .remove(b'.')
         .remove(b'~');
-    percent_encoding::utf8_percent_encode(value, PATH_SEGMENT).to_string()
+    InvalidId::refuse_dot_segment(value)?;
+    Ok(percent_encoding::utf8_percent_encode(value, PATH_SEGMENT).to_string())
 }
 
 #[derive(serde::Deserialize)]
@@ -991,6 +996,42 @@ fn stream_transport(builder: reqwest::ClientBuilder, timeout: Duration) -> reqwe
 mod tests {
     use super::*;
     use tokio::time::Instant as RateInstant;
+
+    #[test]
+    fn the_url_parser_keeps_every_accepted_identifier_as_its_own_segment() {
+        let base = Url::parse("https://example.com/").expect("base URL");
+        let characters = [
+            "", ".", "/", "\\", "%", "2", "e", "E", "5", "c", "?", "#", ";", ":", "@", " ", "\t",
+            "\n", "\0", "é",
+        ];
+        let mut refused = std::collections::BTreeSet::new();
+        for first in characters {
+            for second in characters {
+                for third in characters {
+                    for suffix in ["", "2e", "%2e", "%2E"] {
+                        let value = format!("{first}{second}{third}{suffix}");
+                        let Ok(encoded) = segment(&value) else {
+                            refused.insert(value);
+                            continue;
+                        };
+                        let path = format!("/v3/accounts/{encoded}/orders");
+                        let url = Client::build_url(&base, &path, None).expect("request URL");
+                        assert_eq!(url.path(), path, "{value:?}");
+                        assert_eq!((url.query(), url.fragment()), (None, None), "{value:?}");
+                        let segments: Vec<_> = url.path_segments().expect("segments").collect();
+                        let ["v3", "accounts", identifier, "orders"] = segments[..] else {
+                            panic!("{value:?} changed the path to {url}");
+                        };
+                        let decoded = percent_encoding::percent_decode_str(identifier)
+                            .decode_utf8()
+                            .expect("UTF-8");
+                        assert_eq!(decoded, value);
+                    }
+                }
+            }
+        }
+        assert!(refused.iter().eq([".", ".."]), "{refused:?}");
+    }
 
     #[tokio::test]
     async fn streaming_uses_http11_when_the_caller_enables_http2() {

@@ -105,7 +105,7 @@ impl Client {
         crate::ApiResponse<LatestCandlesResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/candles/latest");
         self.execute(RequestParts::new(Operation::LatestCandles, Method::GET, &path).query(query)?)
             .await
@@ -185,7 +185,7 @@ impl Client {
         crate::ApiResponse<PricingResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/pricing");
         self.execute(RequestParts::new(Operation::Pricing, Method::GET, &path).query(query)?)
             .await
@@ -346,8 +346,8 @@ impl Client {
         crate::ApiResponse<InstrumentCandlesResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let instrument_encoded = crate::client::segment(instrument.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let instrument_encoded = crate::client::segment(instrument.as_str())?;
         let path =
             format!("/v3/accounts/{account_id_encoded}/instruments/{instrument_encoded}/candles");
         let request = RequestParts::new(Operation::InstrumentCandles, Method::GET, &path);

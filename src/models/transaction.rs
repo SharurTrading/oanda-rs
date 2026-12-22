@@ -1,8 +1,8 @@
 //! OANDA v20 transaction definitions.
 use super::provider_enum::provider_enum;
 use super::{
-    AccountFinancingMode, ClientPrice, HomeConversionFactors, OrderPositionFill,
-    OrderTriggerCondition, TimeInForce, TradeState,
+    AccountFinancingMode, ClientPrice, HomeConversionFactors, OrderPartialFill, OrderPositionFill,
+    OrderTriggerCondition, OrderTriggerMode, TimeInForce, TradeState,
 };
 use crate::ids::{
     AccountID, ClientComment, ClientID, ClientTag, Currency, InstrumentName, OrderID, RequestID,
@@ -778,6 +778,17 @@ pub struct LimitOrderTransaction {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `partialFill` OANDA states.
+    ///
+    /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
+    /// on this transaction in Practice recordings of 2026-12-22 on a netting and a hedging account,
+    /// always as `DEFAULT`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "partialFill",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub partial_fill: Option<OrderPartialFill>,
     /// The reason that the Limit Order was initiated
     #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<LimitOrderReason>,
@@ -909,6 +920,17 @@ pub struct LimitOrderRejectTransaction {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `partialFill` OANDA states.
+    ///
+    /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
+    /// on this transaction in Practice recordings of 2026-10-12 on one hedging account, always as
+    /// `DEFAULT`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "partialFill",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub partial_fill: Option<OrderPartialFill>,
     /// The reason that the Limit Order was initiated
     #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<LimitOrderReason>,
@@ -1049,6 +1071,28 @@ pub struct StopOrderTransaction {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `triggerMode` OANDA states.
+    ///
+    /// OANDA documents neither this field nor its values. Observed on this transaction in Practice
+    /// recordings of 2026-10-12 and 2026-12-22, on a netting and a hedging account, always as
+    /// `TOP_OF_BOOK`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "triggerMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trigger_mode: Option<OrderTriggerMode>,
+    /// The `partialFill` OANDA states.
+    ///
+    /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
+    /// on this transaction in Practice recordings of 2026-10-12 and 2026-12-22, on a netting and a
+    /// hedging account, always as `DEFAULT`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "partialFill",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub partial_fill: Option<OrderPartialFill>,
     /// The reason that the Stop Order was initiated
     #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<StopOrderReason>,
@@ -1189,6 +1233,28 @@ pub struct StopOrderRejectTransaction {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `triggerMode` OANDA states.
+    ///
+    /// OANDA documents neither this field nor its values. Observed on this transaction in Practice
+    /// recordings of 2026-10-12 on one hedging account, always as `TOP_OF_BOOK`. `None` when OANDA does
+    /// not send it.
+    #[serde(
+        rename = "triggerMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trigger_mode: Option<OrderTriggerMode>,
+    /// The `partialFill` OANDA states.
+    ///
+    /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
+    /// on this transaction in Practice recordings of 2026-10-12 on one hedging account, always as
+    /// `DEFAULT`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "partialFill",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub partial_fill: Option<OrderPartialFill>,
     /// The reason that the Stop Order was initiated
     #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<StopOrderReason>,
@@ -1333,6 +1399,17 @@ pub struct MarketIfTouchedOrderTransaction {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `partialFill` OANDA states.
+    ///
+    /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
+    /// on this transaction in Practice recordings of 2026-10-12 on one hedging account, always as
+    /// `DEFAULT`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "partialFill",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub partial_fill: Option<OrderPartialFill>,
     /// The reason that the Market-if-touched Order was initiated
     #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<MarketIfTouchedOrderReason>,
@@ -1477,6 +1554,17 @@ pub struct MarketIfTouchedOrderRejectTransaction {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `partialFill` OANDA states.
+    ///
+    /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
+    /// on this transaction in Practice recordings of 2026-10-12 on one hedging account, always as
+    /// `DEFAULT`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "partialFill",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub partial_fill: Option<OrderPartialFill>,
     /// The reason that the Market-if-touched Order was initiated
     #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<MarketIfTouchedOrderReason>,
@@ -1812,6 +1900,17 @@ pub struct StopLossOrderTransaction {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `triggerMode` OANDA states.
+    ///
+    /// OANDA documents neither this field nor its values. Observed on this transaction in Practice
+    /// recordings of 2026-12-22 on a netting and a hedging account, always as `TOP_OF_BOOK`. `None`
+    /// when OANDA does not send it.
+    #[serde(
+        rename = "triggerMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trigger_mode: Option<OrderTriggerMode>,
     /// Flag indicating that the Stop Loss Order is guaranteed. The default value depends on the
     /// `GuaranteedStopLossOrderMode` of the account, if it is REQUIRED, the default will be true, for DISABLED or
     /// ENABLED the default is false. Deprecated: Will be removed in a future API update.
@@ -2268,6 +2367,17 @@ pub struct TrailingStopLossOrderTransaction {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `triggerMode` OANDA states.
+    ///
+    /// OANDA documents neither this field nor its values. Observed on this transaction in Practice
+    /// recordings of 2026-12-22 on a netting and a hedging account, always as `TOP_OF_BOOK`. `None`
+    /// when OANDA does not send it.
+    #[serde(
+        rename = "triggerMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trigger_mode: Option<OrderTriggerMode>,
     /// The reason that the Trailing Stop Loss Order was initiated
     #[serde(rename = "reason", default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<TrailingStopLossOrderReason>,
@@ -2702,6 +2812,25 @@ pub struct OrderCancelTransaction {
         skip_serializing_if = "Option::is_none"
     )]
     pub replaced_by_order_id: Option<OrderID>,
+    /// The ID of the Trade whose close cancelled this Order.
+    ///
+    /// Not documented by OANDA. Observed on the `LINKED_TRADE_CLOSED` cancels of exit orders in
+    /// Practice recordings of 2026-12-22. `None` when OANDA does not send it.
+    #[serde(
+        rename = "closedTradeID",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub closed_trade_id: Option<TradeID>,
+    /// The ID of the Transaction that closed the Trade named by `closed_trade_id`.
+    ///
+    /// Not documented by OANDA; observed as for `closed_trade_id`.
+    #[serde(
+        rename = "tradeCloseTransactionID",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trade_close_transaction_id: Option<TransactionID>,
 }
 
 /// An `OrderCancelRejectTransaction` represents the rejection of the cancellation of an Order in the client’s
@@ -3890,6 +4019,20 @@ pub struct StopLossDetails {
         skip_serializing_if = "Option::is_none"
     )]
     pub guaranteed: Option<bool>,
+    /// The `triggerMode` OANDA states.
+    ///
+    /// OANDA documents neither this field nor its values. Observed on `stopLossOnFill` in replies in
+    /// Practice recordings of 2026-12-22 on a netting and a hedging account, always as `TOP_OF_BOOK`.
+    /// `None` when OANDA does not send it.
+    ///
+    /// For replies only: a request that states it is refused before it is sent, so clear it in details
+    /// copied from a reply.
+    #[serde(
+        rename = "triggerMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trigger_mode: Option<OrderTriggerMode>,
 }
 
 /// `GuaranteedStopLossDetails` specifies the details of a Guaranteed Stop Loss Order to be created on behalf
@@ -3958,6 +4101,20 @@ pub struct TrailingStopLossDetails {
         skip_serializing_if = "Option::is_none"
     )]
     pub client_extensions: Option<ClientExtensions>,
+    /// The `triggerMode` OANDA states.
+    ///
+    /// OANDA documents neither this field nor its values. Observed on `trailingStopLossOnFill` in
+    /// replies in Practice recordings of 2026-12-22 on a netting and a hedging account, always as
+    /// `TOP_OF_BOOK`. `None` when OANDA does not send it.
+    ///
+    /// For replies only: a request that states it is refused before it is sent, so clear it in details
+    /// copied from a reply.
+    #[serde(
+        rename = "triggerMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trigger_mode: Option<OrderTriggerMode>,
 }
 
 /// A `TradeOpen` object represents a Trade for an instrument that was opened in an Account. It is found
@@ -5146,6 +5303,11 @@ impl crate::validation::Validate for TakeProfitDetails {
 
 impl crate::validation::Validate for StopLossDetails {
     fn validate(&self) -> crate::Result<()> {
+        if self.trigger_mode.is_some() {
+            return Err(crate::Error::InvalidInput(
+                "triggerMode is only read from replies; clear trigger_mode before sending".into(),
+            ));
+        }
         if self.price.is_some() && self.distance.is_some() {
             return Err(crate::Error::InvalidInput(
                 "price and distance are mutually exclusive".into(),
@@ -5184,6 +5346,11 @@ impl crate::validation::Validate for GuaranteedStopLossDetails {
 
 impl crate::validation::Validate for TrailingStopLossDetails {
     fn validate(&self) -> crate::Result<()> {
+        if self.trigger_mode.is_some() {
+            return Err(crate::Error::InvalidInput(
+                "triggerMode is only read from replies; clear trigger_mode before sending".into(),
+            ));
+        }
         if let Some(time_in_force) = &self.time_in_force {
             super::order::validate_time_in_force(
                 time_in_force,

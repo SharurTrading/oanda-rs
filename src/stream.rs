@@ -406,8 +406,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid query, exhausted stream capacity, transport failure, or
-    /// provider rejection.
+    /// Returns an error for an account identifier that a path cannot name, an invalid query,
+    /// exhausted stream capacity, transport failure, or provider rejection.
     pub async fn stream_pricing(
         &self,
         account: &AccountID,
@@ -425,7 +425,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for exhausted stream capacity, transport failure, or provider rejection.
+    /// Returns an error for an account identifier that a path cannot name, exhausted stream
+    /// capacity, transport failure, or provider rejection.
     pub async fn stream_transactions(
         &self,
         account: &AccountID,

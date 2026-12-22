@@ -72,6 +72,28 @@ fn assert_empty(receiver: &mut PayloadReceiver) {
     assert!(event.is_none(), "unexpected {event:?}");
 }
 
+/// Run a test on its own thread, so that a call blocking its thread fails this test by name.
+/// A Tokio timeout could not fire there.
+fn unblocked<F: Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'static) {
+    let (finished, wait) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(test());
+        finished.send(()).expect("test waits");
+    });
+    assert_ne!(
+        wait.recv_timeout(Duration::from_secs(20)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout),
+        "capture blocked the call's thread"
+    );
+    if let Err(panic) = thread.join() {
+        std::panic::resume_unwind(panic);
+    }
+}
+
 fn is_ambiguous<T, R>(result: &Result<T, OperationError<R>>) -> bool {
     matches!(
         result,
@@ -296,35 +318,37 @@ async fn a_cancelled_call_delivers_what_arrived_and_stays_fenced() {
     server.abort();
 }
 
-#[tokio::test]
-async fn a_full_queue_neither_delays_nor_fails_a_mutation_and_marks_the_loss_in_place() {
-    let large = format!("{{\"padding\":\"{}\"}}", "x".repeat(4000));
-    let (url, task) = keepalive_server(vec![
-        reply("200 OK", r#"{"accounts":[]}"#),
-        reply("200 OK", &large),
-        reply("200 OK", r#"{"accounts":[ ]}"#),
-    ])
-    .await;
-    // Room for both small replies but not for the mutation's.
-    let (client, mut payloads) = fixture_client(url)
-        .with_payload_capture(2048)
-        .expect("capture");
-    client.list_accounts().await.expect("first read");
-    // Nothing drains the queue here, so a call that waited for room would never return.
-    client
-        .configure_account(&account(), &alias())
-        .await
-        .expect("mutation succeeds");
-    client.list_accounts().await.expect("second read");
-    assert_eq!(next(&mut payloads).body(), br#"{"accounts":[]}"#);
-    let Some(PayloadEvent::Lost(loss)) = payloads.try_recv() else {
-        panic!("the lost mutation reply must be reported between the reads");
-    };
-    assert_eq!(loss.payloads, 1);
-    assert_eq!(loss.bytes, u64::try_from(large.len()).expect("length"));
-    assert_eq!(next(&mut payloads).body(), br#"{"accounts":[ ]}"#);
-    assert_empty(&mut payloads);
-    task.await.expect("server");
+#[test]
+fn a_full_queue_neither_delays_nor_fails_a_mutation_and_marks_the_loss_in_place() {
+    unblocked(|| async {
+        let large = format!("{{\"padding\":\"{}\"}}", "x".repeat(4000));
+        let (url, task) = keepalive_server(vec![
+            reply("200 OK", r#"{"accounts":[]}"#),
+            reply("200 OK", &large),
+            reply("200 OK", r#"{"accounts":[ ]}"#),
+        ])
+        .await;
+        // Room for both small replies but not for the mutation's.
+        let (client, mut payloads) = fixture_client(url)
+            .with_payload_capture(2048)
+            .expect("capture");
+        client.list_accounts().await.expect("first read");
+        // Nothing drains the queue here, so a call that waited for room would never return.
+        client
+            .configure_account(&account(), &alias())
+            .await
+            .expect("mutation succeeds");
+        client.list_accounts().await.expect("second read");
+        assert_eq!(next(&mut payloads).body(), br#"{"accounts":[]}"#);
+        let Some(PayloadEvent::Lost(loss)) = payloads.try_recv() else {
+            panic!("the lost mutation reply must be reported between the reads");
+        };
+        assert_eq!(loss.payloads, 1);
+        assert_eq!(loss.bytes, u64::try_from(large.len()).expect("length"));
+        assert_eq!(next(&mut payloads).body(), br#"{"accounts":[ ]}"#);
+        assert_empty(&mut payloads);
+        task.await.expect("server");
+    });
 }
 
 #[tokio::test]
@@ -416,42 +440,44 @@ async fn an_oversized_record_delivers_only_the_prefix_within_the_limit() {
     server.closed.await.expect("server");
 }
 
-#[tokio::test]
-async fn an_undrained_stream_keeps_delivering_typed_events_and_reports_its_gap() {
-    let mut text = String::new();
-    for id in 0..500 {
-        writeln!(
-            text,
-            r#"{{"type":"HEARTBEAT","lastTransactionID":"{id}","time":"2024-01-02T03:04:05Z"}}"#
-        )
-        .expect("write");
-    }
-    let (url, task) = server(chunked(&[text.as_bytes()])).await;
-    let (client, mut payloads) = fixture_client(url)
-        .with_payload_capture(4096)
-        .expect("capture");
-    let mut stream = client
-        .stream_transactions(&account())
-        .await
-        .expect("stream");
-    for _ in 0..500 {
-        stream.next_event().await.expect("event").expect("record");
-    }
-    let mut kept = 0;
-    let loss = loop {
-        match payloads.try_recv().expect("payload or loss") {
-            PayloadEvent::Payload(payload) => {
-                assert_eq!(payload.stream_position().expect("position").record, kept);
-                kept += 1;
-            }
-            PayloadEvent::Lost(loss) => break loss,
-            other => panic!("unexpected {other:?}"),
+#[test]
+fn an_undrained_stream_keeps_delivering_typed_events_and_reports_its_gap() {
+    unblocked(|| async {
+        let mut text = String::new();
+        for id in 0..500 {
+            writeln!(
+                text,
+                r#"{{"type":"HEARTBEAT","lastTransactionID":"{id}","time":"2024-01-02T03:04:05Z"}}"#
+            )
+            .expect("write");
         }
-    };
-    assert!(kept > 0);
-    assert_eq!(kept + loss.payloads, 500);
-    assert_empty(&mut payloads);
-    task.await.expect("server");
+        let (url, task) = server(chunked(&[text.as_bytes()])).await;
+        let (client, mut payloads) = fixture_client(url)
+            .with_payload_capture(4096)
+            .expect("capture");
+        let mut stream = client
+            .stream_transactions(&account())
+            .await
+            .expect("stream");
+        for _ in 0..500 {
+            stream.next_event().await.expect("event").expect("record");
+        }
+        let mut kept = 0;
+        let loss = loop {
+            match payloads.try_recv().expect("payload or loss") {
+                PayloadEvent::Payload(payload) => {
+                    assert_eq!(payload.stream_position().expect("position").record, kept);
+                    kept += 1;
+                }
+                PayloadEvent::Lost(loss) => break loss,
+                other => panic!("unexpected {other:?}"),
+            }
+        };
+        assert!(kept > 0);
+        assert_eq!(kept + loss.payloads, 500);
+        assert_empty(&mut payloads);
+        task.await.expect("server");
+    });
 }
 
 #[tokio::test]
@@ -656,31 +682,33 @@ async fn observed(mode: Mode) -> Vec<String> {
     seen
 }
 
-#[tokio::test]
-async fn results_errors_fences_and_requests_are_the_same_with_and_without_capture() {
-    let off = observed(Mode::Off).await;
-    let outcomes = [
-        "ApiResponse",
-        "Rejected { status: 400",
-        "Rejected { status: 401",
-        "AmbiguousMutation",
-        "ReconciliationRequired",
-        "AmbiguousMutation",
-        "ReconciliationRequired",
-        "Redirected",
-        "ApiResponse",
-        "ProviderRateLimited",
-        "RateLimited",
-        "Heartbeat",
-        "StreamRecordLoss",
-        "Heartbeat",
-        "Transport",
-    ];
-    assert_eq!(off.len(), outcomes.len() + 8 + 1);
-    for (seen, expected) in off.iter().zip(outcomes) {
-        assert!(seen.contains(expected), "{expected} in {seen}");
-    }
-    for mode in [Mode::On, Mode::Full, Mode::ReceiverDropped] {
-        assert_eq!(observed(mode).await, off, "{mode:?}");
-    }
+#[test]
+fn results_errors_fences_and_requests_are_the_same_with_and_without_capture() {
+    unblocked(|| async {
+        let off = observed(Mode::Off).await;
+        let outcomes = [
+            "ApiResponse",
+            "Rejected { status: 400",
+            "Rejected { status: 401",
+            "AmbiguousMutation",
+            "ReconciliationRequired",
+            "AmbiguousMutation",
+            "ReconciliationRequired",
+            "Redirected",
+            "ApiResponse",
+            "ProviderRateLimited",
+            "RateLimited",
+            "Heartbeat",
+            "StreamRecordLoss",
+            "Heartbeat",
+            "Transport",
+        ];
+        assert_eq!(off.len(), outcomes.len() + 8 + 1);
+        for (seen, expected) in off.iter().zip(outcomes) {
+            assert!(seen.contains(expected), "{expected} in {seen}");
+        }
+        for mode in [Mode::On, Mode::Full, Mode::ReceiverDropped] {
+            assert_eq!(observed(mode).await, off, "{mode:?}");
+        }
+    });
 }

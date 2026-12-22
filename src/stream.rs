@@ -123,10 +123,10 @@ impl<E> Buffered<E> {
         }
     }
 
-    /// End the capture, delivering in order whatever arrived and was never returned.
+    /// End the capture, delivering in order whatever was read and never returned.
     ///
-    /// The caller sees no typed event for these records, but they did arrive. An unfinished
-    /// last record is marked with `tail`.
+    /// The caller sees no typed event for these records. An unfinished last record is marked
+    /// with `tail`. Bytes the HTTP layer still holds are not part of this buffer.
     fn end_capture(&mut self, tail: PayloadCompleteness) {
         let Some(mut capture) = self.capture.take() else {
             return;
@@ -162,7 +162,9 @@ impl<E> Drop for Buffered<E> {
 /// It yields records in their original order, continuing after `StreamRecordLoss`
 /// and ending after any other error or after the prefix is exhausted. A nonempty unterminated tail is an explicit
 /// error. Dropping this value discards any undelivered prefix, so closure alone
-/// does not prove that the caller consumed it.
+/// does not prove that the caller consumed it. On a stream opened through
+/// [`Client::with_payload_capture`], the exact bytes of an undelivered prefix still reach the
+/// payload receiver, without typed events.
 #[must_use = "consume the finite prefix and handle errors before claiming it was drained"]
 pub struct BufferedEvents<E> {
     buffered: Buffered<E>,
@@ -215,6 +217,10 @@ impl<E> Iterator for BufferedEvents<E> {
 impl<E> std::iter::FusedIterator for BufferedEvents<E> {}
 
 /// An owned HTTP stream. Dropping it closes the connection and releases its slot.
+///
+/// Dropping it also discards records that were read but not returned, except that a stream
+/// opened through [`Client::with_payload_capture`] still delivers their exact bytes to the
+/// payload receiver.
 pub struct HttpStream<E> {
     response: Option<Response>,
     buffered: Buffered<E>,

@@ -198,8 +198,9 @@ impl Client {
     /// Every response to a call made through the returned handle or its clones, and every
     /// record of a stream opened through them, arrives at the [`PayloadReceiver`] as a
     /// [`Payload`](crate::Payload): successes, rejections, bodies and records that cannot be
-    /// decoded, refused stream opens, and heartbeats, which carry the last transaction ID and
-    /// so are evidence of continuity. A request that got no response has no payload.
+    /// decoded, refused stream opens, and heartbeats. A transaction stream's heartbeat carries
+    /// the last transaction ID; a pricing stream's carries only its type and time. A request
+    /// that got no response has no payload.
     ///
     /// The handle shares everything else with this client: connections, admission, account
     /// fences and the one-mutation-at-a-time rule. This client itself is unchanged, and calls
@@ -213,25 +214,40 @@ impl Client {
     /// per call, or per stream, to match them without relying on order: the queue then holds
     /// only that call's payload. This costs no connection.
     ///
+    /// Act on the call's result, not on its payload. The payload of an uncertain mutation can
+    /// be received just before the account is fenced, so calling
+    /// [`acknowledge_reconciliation`](Self::acknowledge_reconciliation) on seeing the payload
+    /// can do nothing: the fence is set afterwards and stays.
+    ///
     /// Captured records can run past the last typed event. When a stream is dropped, closed or
-    /// fails, records that had arrived but were never returned are still delivered, in order.
-    /// A captured record was therefore not necessarily acted on.
+    /// fails, records this client had already read but never returned are still delivered, in
+    /// order, so a captured record was not necessarily acted on. Bytes still in the HTTP layer
+    /// or the socket at that moment are neither delivered nor reported as lost. A capture
+    /// therefore does not prove continuity up to the point where a stream was cut.
     ///
     /// # Bounds and loss
     ///
-    /// Capture never waits, fails or reorders a call. The queue holds up to `max_bytes`,
-    /// counting each payload's body, path and request ID plus a fixed 512 bytes. A payload
+    /// Capture never waits for room, and never fails or reorders a call. Queueing a payload
+    /// does wake a task waiting in [`PayloadReceiver::recv`], so that task's waker runs inside
+    /// the call and must neither block nor panic. Tokio's wakers only schedule the task.
+    ///
+    /// The queue holds up to `max_bytes`, counting each payload's body, path and request ID
+    /// plus a fixed 512 bytes that covers the queue's own bookkeeping. A payload
     /// that does not fit is dropped, nothing already queued is evicted, and
     /// [`PayloadEvent::Lost`](crate::PayloadEvent::Lost) reports the loss at the place it
     /// happened. A payload larger than `max_bytes` is always lost, so allow for
     /// [`ClientBuilder::max_response_bytes`] (8 MiB by default). Capture busy price streams
     /// through their own handle, so that prices cannot crowd out a mutation's reply.
     ///
-    /// The worst case held in memory is `max_bytes`, plus what is still arriving: for each call
+    /// The worst case held in memory is `max_bytes` and one loss marker, plus what is still arriving: for each call
     /// in progress, a body up to the response limit, and for each open stream, its existing
     /// backlog of up to 16 MiB. Those buffers exist without capture and can briefly take about
     /// twice their content while they grow. Capture adds one more copy at a time while it
     /// queues: a body when its spare capacity is trimmed, or a stream record of up to 1 MiB.
+    ///
+    /// Dropping, or failing, a captured stream queues its unreturned backlog in one step on
+    /// the current thread. That takes time for a very large backlog: release builds measured 1
+    /// to 46 ms for 1.4 MiB, and more than half a second for 16 MiB of one-byte records.
     ///
     /// # Privacy
     ///

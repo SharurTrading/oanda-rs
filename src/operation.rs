@@ -23,9 +23,6 @@ macro_rules! operations {
                     $(Self::$variant => $name,)+
                 }
             }
-
-            #[cfg(test)]
-            const ALL: &[Self] = &[$(Self::$variant,)+];
         }
     };
 }
@@ -97,37 +94,4 @@ operations! {
     InstrumentCandles => "instrument_candles",
     /// [`Client::fetch_page`](crate::Client::fetch_page), whatever list operation offered the link.
     FetchPage => "fetch_page",
-}
-
-#[cfg(test)]
-// Fixture failures are clearer as panics.
-#[allow(clippy::expect_used)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeSet;
-
-    #[test]
-    fn names_are_exactly_the_coverage_ledger_methods_and_the_pagination_helper() {
-        let ledger =
-            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/coverage.json"))
-                .expect("coverage ledger");
-        let ledger: serde_json::Value = serde_json::from_str(&ledger).expect("ledger JSON");
-        let mut expected: BTreeSet<&str> = ledger["operations"]
-            .as_array()
-            .expect("ledger operations")
-            .iter()
-            .map(|operation| {
-                operation["public_method"]
-                    .as_str()
-                    .expect("ledger public method")
-            })
-            .collect();
-        expected.insert("fetch_page");
-        let actual: BTreeSet<&str> = Operation::ALL
-            .iter()
-            .map(|operation| operation.as_str())
-            .collect();
-        assert_eq!(actual, expected);
-        assert_eq!(actual.len(), Operation::ALL.len(), "names are unique");
-    }
 }

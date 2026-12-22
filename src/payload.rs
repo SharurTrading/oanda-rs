@@ -3,13 +3,14 @@
 
 //! Opt-in capture of response bodies and stream records exactly as they arrived.
 //!
-//! Capture copies bytes into a bounded queue that the caller drains. Adding to the
-//! queue never waits and never runs caller code, so a consumer cannot affect a request.
+//! Capture puts bytes into a bounded queue that the caller drains. Adding to the queue never
+//! waits for room. The only caller code it can run is the waker of a task waiting in
+//! [`PayloadReceiver::recv`], outside the queue's lock.
 
 use crate::{Error, Operation, RequestID, Result, Supplied};
 use futures_util::StreamExt;
 use std::{
-    collections::VecDeque,
+    collections::LinkedList,
     fmt, mem,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -18,8 +19,8 @@ use std::{
 };
 use tokio::sync::Notify;
 
-/// Fixed charge per queued payload, covering its queue slot, its shared metadata and the
-/// loss marker that can follow it, so that empty bodies are bounded too.
+/// Fixed charge per queued payload, covering its queue node, its metadata and the loss marker
+/// that can follow it, so that empty bodies are bounded too.
 const ENTRY_OVERHEAD: usize = 512;
 
 /// How much of a body or stream record [`Payload::body`] holds.
@@ -31,10 +32,11 @@ pub enum PayloadCompleteness {
     /// It exceeded this client's size limit. The bytes are the prefix within the limit.
     TooLarge,
     /// The connection failed, timed out or ended, or the stream generation ended, before it
-    /// was complete. The bytes are what had arrived.
+    /// was complete. The bytes are what this client had already read; more may have reached
+    /// this machine.
     Interrupted,
     /// The caller dropped the call, or dropped or closed the stream, before it was complete.
-    /// The bytes are what had arrived.
+    /// The bytes are what this client had already read; more may have reached this machine.
     Abandoned,
     /// This client does not read the body of a redirect (3xx) or a rate limit (429), so
     /// there are no bytes.
@@ -79,6 +81,16 @@ pub(crate) struct PayloadHead {
     path: String,
     status: u16,
     request_id: Supplied<RequestID>,
+}
+
+impl PayloadHead {
+    /// The bytes one payload with this head is charged against the queue's bound.
+    fn cost(&self, body: usize) -> usize {
+        let request_id = self.request_id.decoded().map_or(0, |id| id.as_str().len());
+        body.saturating_add(self.path.len())
+            .saturating_add(request_id)
+            .saturating_add(ENTRY_OVERHEAD)
+    }
 }
 
 /// The exact bytes of one response body or stream record, and where they came from.
@@ -155,18 +167,8 @@ impl Payload {
         self.body.into_vec()
     }
 
-    /// The bytes this payload is charged against the queue's bound.
     fn cost(&self) -> usize {
-        let request_id = self
-            .head
-            .request_id
-            .decoded()
-            .map_or(0, |id| id.as_str().len());
-        self.body
-            .len()
-            .saturating_add(self.head.path.len())
-            .saturating_add(request_id)
-            .saturating_add(ENTRY_OVERHEAD)
+        self.head.cost(self.body.len())
     }
 }
 
@@ -183,8 +185,13 @@ impl fmt::Debug for Payload {
     }
 }
 
+// Each node is freed as its entry leaves, so a drained burst leaves no memory behind that the
+// bound does not count, and adding an entry never moves the others while the lock is held.
+#[allow(clippy::linkedlist)]
+type Entries = LinkedList<PayloadEvent>;
+
 struct State {
-    entries: VecDeque<PayloadEvent>,
+    entries: Entries,
     held: usize,
     receiver_open: bool,
     sources_open: bool,
@@ -203,31 +210,42 @@ impl Queue {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The bytes held once `cost` more are added, if they fit.
+    fn held_with(&self, state: &State, cost: usize) -> Option<usize> {
+        state
+            .held
+            .checked_add(cost)
+            .filter(|held| *held <= self.max_bytes)
+    }
+
+    /// Whether a payload would be accepted now. A payload that does not fit is recorded as
+    /// lost here, so that its caller never builds it.
+    fn admits(&self, cost: usize, body: usize) -> bool {
+        let mut state = self.state();
+        if !state.receiver_open {
+            return false;
+        }
+        if self.held_with(&state, cost).is_some() {
+            return true;
+        }
+        state.lose(body);
+        drop(state);
+        self.ready.notify_one();
+        false
+    }
+
+    /// Add a payload, or record its loss when another took its room since it was admitted.
     fn push(&self, payload: Payload) {
-        let cost = payload.cost();
         let mut state = self.state();
         if !state.receiver_open {
             return;
         }
-        let held = state
-            .held
-            .checked_add(cost)
-            .filter(|held| *held <= self.max_bytes);
-        let refused = if let Some(held) = held {
+        let refused = if let Some(held) = self.held_with(&state, payload.cost()) {
             state.held = held;
             state.entries.push_back(PayloadEvent::Payload(payload));
             None
         } else {
-            // A 64-bit target's `usize` always fits; a wider one saturates the count.
-            let bytes = u64::try_from(payload.body.len()).unwrap_or(u64::MAX);
-            if let Some(PayloadEvent::Lost(loss)) = state.entries.back_mut() {
-                loss.payloads = loss.payloads.saturating_add(1);
-                loss.bytes = loss.bytes.saturating_add(bytes);
-            } else {
-                state
-                    .entries
-                    .push_back(PayloadEvent::Lost(PayloadLoss { payloads: 1, bytes }));
-            }
+            state.lose(payload.body.len());
             Some(payload)
         };
         drop(state);
@@ -237,6 +255,18 @@ impl Queue {
 }
 
 impl State {
+    /// Record a loss at the end of the queue, merging it with one already there.
+    fn lose(&mut self, body: usize) {
+        let bytes = u64::try_from(body).unwrap_or(u64::MAX);
+        if let Some(PayloadEvent::Lost(loss)) = self.entries.back_mut() {
+            loss.payloads = loss.payloads.saturating_add(1);
+            loss.bytes = loss.bytes.saturating_add(bytes);
+        } else {
+            self.entries
+                .push_back(PayloadEvent::Lost(PayloadLoss { payloads: 1, bytes }));
+        }
+    }
+
     fn pop(&mut self) -> Option<PayloadEvent> {
         let event = self.entries.pop_front()?;
         if let PayloadEvent::Payload(payload) = &event {
@@ -259,6 +289,9 @@ impl PayloadReceiver {
     ///
     /// Returns `None` once every capturing client handle, call and stream is gone and the
     /// queue is empty. Cancelling the returned future loses nothing.
+    ///
+    /// A payload wakes the task waiting here from inside the call or stream that delivered it,
+    /// so that task's waker must neither block nor panic. Tokio's wakers only schedule the task.
     pub async fn recv(&mut self) -> Option<PayloadEvent> {
         loop {
             {
@@ -277,6 +310,8 @@ impl PayloadReceiver {
     /// Take the next payload or loss if one is queued now.
     ///
     /// A call's payload is queued before the call returns, so this finds it without waiting.
+    /// Act on the call's result rather than on its payload: see
+    /// [`Client::with_payload_capture`](crate::Client::with_payload_capture).
     pub fn try_recv(&mut self) -> Option<PayloadEvent> {
         self.queue.state().pop()
     }
@@ -317,7 +352,7 @@ impl PayloadSink {
         let queue = Arc::new(Queue {
             max_bytes,
             state: Mutex::new(State {
-                entries: VecDeque::new(),
+                entries: Entries::new(),
                 held: 0,
                 receiver_open: true,
                 sources_open: true,
@@ -370,17 +405,22 @@ impl Recording {
         }
     }
 
+    /// Queue one payload. `body` is only called when there is room for its `len` bytes.
     fn deliver(
         &self,
         position: Option<StreamPosition>,
         completeness: PayloadCompleteness,
-        body: Vec<u8>,
+        len: usize,
+        body: impl FnOnce() -> Box<[u8]>,
     ) {
+        if !self.sink.queue.admits(self.head.cost(len), len) {
+            return;
+        }
         self.sink.queue.push(Payload {
             head: Arc::clone(&self.head),
             position,
             completeness,
-            body: body.into_boxed_slice(),
+            body: body(),
         });
     }
 }
@@ -431,7 +471,10 @@ impl ResponseBody {
 impl Drop for ResponseBody {
     fn drop(&mut self) {
         if let Some(recording) = &self.recording {
-            recording.deliver(None, self.completeness, mem::take(&mut self.bytes));
+            let bytes = mem::take(&mut self.bytes);
+            recording.deliver(None, self.completeness, bytes.len(), || {
+                bytes.into_boxed_slice()
+            });
         }
     }
 }
@@ -459,11 +502,8 @@ impl RecordCapture {
             record: self.next_record,
         };
         self.next_record = self.next_record.saturating_add(1);
-        // Skip the copy when nobody can receive it.
-        if self.recording.sink.queue.state().receiver_open {
-            self.recording
-                .deliver(Some(position), completeness, bytes.to_vec());
-        }
+        self.recording
+            .deliver(Some(position), completeness, bytes.len(), || bytes.into());
     }
 }
 
@@ -489,7 +529,9 @@ pub(crate) mod tests {
     }
 
     fn push(recording: &Recording, body: &[u8]) {
-        recording.deliver(None, PayloadCompleteness::Complete, body.to_vec());
+        recording.deliver(None, PayloadCompleteness::Complete, body.len(), || {
+            body.into()
+        });
     }
 
     fn summary(event: Option<PayloadEvent>) -> String {
@@ -500,6 +542,14 @@ pub(crate) mod tests {
             Some(PayloadEvent::Lost(loss)) => format!("lost {} of {}", loss.payloads, loss.bytes),
             None => "none".into(),
         }
+    }
+
+    /// The task's output, failing if it is never woken.
+    async fn in_time<T>(task: tokio::task::JoinHandle<T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("the receiver was never woken")
+            .expect("receiver task")
     }
 
     /// The charge for one body on the fixture path, whose length is 40.
@@ -538,11 +588,36 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_fixed_charge_covers_the_queue_slots_and_shared_metadata() {
-        // The queue may have allocated twice the slots it uses.
-        let slots = 2 * 2 * size_of::<PayloadEvent>();
-        let shared = 2 * size_of::<usize>() + size_of::<PayloadHead>();
-        assert!(slots + shared <= ENTRY_OVERHEAD, "{slots} + {shared}");
+    fn the_fixed_charge_covers_every_allocation_a_payload_brings() {
+        // Naming the list keeps this arithmetic true: storage that kept spare slots after a
+        // burst would hold memory nothing is charged for.
+        #[allow(clippy::linkedlist)]
+        fn node<T>(_: &std::collections::LinkedList<T>) -> usize {
+            size_of::<(T, [usize; 2])>()
+        }
+        let (recording, _receiver) = recording(1);
+        let node = node(&recording.sink.queue.state().entries);
+        let metadata = size_of::<PayloadHead>() + 2 * size_of::<usize>();
+        // Two nodes, for the payload and a loss marker after it, the metadata, and the three
+        // separately charged texts and bytes, each with a generous allocator header.
+        let fixed = 2 * node + metadata + 6 * 24;
+        assert!(fixed <= ENTRY_OVERHEAD, "{fixed}");
+    }
+
+    #[test]
+    fn a_payload_that_cannot_be_queued_is_never_copied() {
+        let (full, mut receiver) = recording(charge(3));
+        push(&full, b"one");
+        full.deliver(None, PayloadCompleteness::Complete, 1000, || {
+            panic!("copied a payload that a full queue refuses")
+        });
+        assert_eq!(summary(receiver.try_recv()), "one");
+        assert_eq!(summary(receiver.try_recv()), "lost 1 of 1000");
+        assert_eq!(summary(receiver.try_recv()), "none");
+        drop(receiver);
+        full.deliver(None, PayloadCompleteness::Complete, 1, || {
+            panic!("copied a payload that nobody can receive")
+        });
     }
 
     #[test]
@@ -591,7 +666,7 @@ pub(crate) mod tests {
         });
         tokio::task::yield_now().await;
         push(&recording, b"woken");
-        let (first, mut receiver) = waiting.await.expect("receiver task");
+        let (first, mut receiver) = in_time(waiting).await;
         assert_eq!(first, "woken");
         push(&recording, b"last");
         let ending = tokio::spawn(async move {
@@ -601,7 +676,7 @@ pub(crate) mod tests {
         tokio::task::yield_now().await;
         drop(recording);
         assert_eq!(
-            ending.await.expect("receiver task"),
+            in_time(ending).await,
             ("last".to_owned(), "none".to_owned())
         );
     }

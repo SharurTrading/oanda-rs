@@ -234,7 +234,8 @@ environment variables set, run `cargo run --example practice_account`. Select
   records yield `StreamRecordLoss` and leave later records available; size errors end
   the iterator. The iterator reads no further network data and
   does not establish a complete venue sequence. Dropping a stream still discards its
-  undelivered buffer; use `close` when that prefix must be consumed.
+  undelivered buffer; use `close` when that prefix must be consumed. A captured stream still
+  delivers that buffer's exact bytes to its [payload receiver](#recording-exact-payloads).
 - OANDA's [pricing stream](https://developer.oanda.com/rest-live-v20/pricing-ep/) is sampled at most
   four prices per second per instrument. It does not carry every price update.
 
@@ -281,8 +282,14 @@ has an example that runs offline and the full contract. In short:
   call or stream to match payloads to results.
 - The queue is bounded by `max_bytes`. A slow, failed or dropped consumer never delays or changes a
   call; payloads that do not fit are dropped and reported in place as `PayloadEvent::Lost`.
-- Captured records can run past the last typed event, because records that arrived before a stream
-  was dropped or failed are still delivered. A captured record was not necessarily acted on.
+- Queueing a payload wakes a task waiting in `recv`, so that task's waker runs inside the call and
+  must neither block nor panic. Tokio's wakers only schedule the task.
+- Act on the call's result, not on its payload, which can be received just before an uncertain
+  mutation fences its account.
+- Captured records can run past the last typed event: when a stream is dropped, closed or fails,
+  records this client had already read but never returned are still delivered, so a captured record
+  was not necessarily acted on. Bytes still in the HTTP layer or the socket are neither delivered
+  nor reported as lost, so a capture does not prove continuity up to the cut.
 
 > [!WARNING]
 > Payload bodies and paths contain account identifiers, balances, orders and trades. `Debug` hides

@@ -17,8 +17,9 @@ first public release.
   `Operation`, request path, HTTP status, `RequestID` and `StreamPosition`, and
   `PayloadCompleteness` marks bodies that were too large, cut short, abandoned or, for 3xx
   and 429 answers, not read. The handle shares admission, fences and connections with the
-  client it came from. The queue is bounded and never delays a call; payloads that do not fit
-  are reported in place as `PayloadEvent::Lost`. Capture is off unless a handle asks for it,
+  client it came from. The queue is bounded and a call never waits for room in it; payloads that
+  do not fit are reported in place as `PayloadEvent::Lost`. Bytes this client had not read when a
+  stream was cut are neither delivered nor reported. Capture is off unless a handle asks for it,
   and existing results, errors and requests are unchanged. Bodies contain account data.
 - Refuse malformed decimal text that was previously read as a number: digit-separating
   underscores (`"1_2"` decoded as 12) and a doubly signed exponent (`"1e-+2"` decoded as

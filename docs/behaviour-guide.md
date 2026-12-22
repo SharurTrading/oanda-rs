@@ -129,6 +129,12 @@ iterator using the original decoder, record order and size bounds. It owns no ne
 response and performs no more HTTP reads. It is safe to drop the iterator, but doing so
 is not proof that the prefix was delivered.
 
+A stream opened through a handle from `Client::with_payload_capture` differs in one way
+(SDK): when it is dropped, or its `BufferedEvents` is, the exact bytes of the undelivered
+buffer still go to the payload receiver, without typed events. Records captured this way
+were not necessarily acted on. Bytes still in the HTTP layer or the socket are neither
+delivered nor reported as lost, so the capture does not prove continuity up to the cut.
+
 | Buffered result | Meaning (SDK) |
 | --- | --- |
 | Successful records, then `None` | Every complete record already in the SDK buffer at the cut was decoded, with no unterminated tail |

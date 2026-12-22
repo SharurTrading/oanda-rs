@@ -42,8 +42,8 @@ even when the wire format is unchanged.
    `tests/decimal-features` has its own lock file, which also records this
    crate's version and dependencies. After changing either in `Cargo.toml`, run
    `cargo update --manifest-path tests/decimal-features/Cargo.toml oanda-client`;
-   CI builds it with `--locked` and fails while it is out of date. Dependabot
-   updates it separately from the root lock file.
+   CI builds it with `--locked` and fails while it is out of date. Dependabot is
+   set to watch both lock files; check that an update moved both.
 3. Write the `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md` from the
    changes since the last published version, dated with the actual release
    date, and update its comparison link. Before the first publication the

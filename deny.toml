@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: MIT-0
 
 [licenses]
+# The feature check has only dev-dependencies, which are skipped by default.
+include-dev = true
 version = 2
 confidence-threshold = 0.8
 allow = [
@@ -17,7 +19,9 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
-# Only for unpublished packages, such as the one in tests/decimal-features.
+# Lets the unpublished feature check depend on this client by path. In the
+# published crate it would also allow a path dev-dependency, which Cargo leaves
+# out of the published manifest.
 allow-wildcard-paths = true
 highlight = "all"
 

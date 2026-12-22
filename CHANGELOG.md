@@ -31,6 +31,15 @@ first public release.
   do not fit are reported in place as `PayloadEvent::Lost`. Bytes this client had not read when a
   stream was cut are neither delivered nor reported. Capture is off unless a handle asks for it,
   and existing results, errors and requests are unchanged. Bodies contain account data.
+- Breaking for code that builds these models field by field: order reads, order transactions and
+  the stop details of an order keep four fields OANDA sends without defining them, each
+  optional. `trigger_mode` (`OrderTriggerMode`) is on stop, stop-loss and trailing-stop orders,
+  their transactions, `StopLossDetails` and `TrailingStopLossDetails`; `partial_fill`
+  (`OrderPartialFill`) is on limit, stop and market-if-touched orders and their transactions;
+  `closed_trade_id` and `trade_close_transaction_id` are on `OrderCancelTransaction`. A spelling
+  this crate does not know is kept as `Unknown`. A request whose stop details state any
+  `trigger_mode` is refused before it is sent with `Error::InvalidInput`; clear the field in
+  details copied from a reply.
 - Always write amounts as exact decimal strings. The format came from `rust_decimal`, so a crate
   elsewhere in the same build that enabled its `serde-float` feature made this client send
   prices, units, distances, the margin rate and candle-query units as floating-point numbers,

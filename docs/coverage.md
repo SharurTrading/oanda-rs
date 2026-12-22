@@ -174,10 +174,12 @@ closeout has been observed.
 
 ### Observed fields beyond the docs
 
-OANDA also sends fields that neither the website nor the pinned OpenAPI spec lists. A field
-observed in a provider payload is modelled when it carries money or size. Each is optional,
-because nothing shows it is always sent, and each is an exact `Decimal` (OA-DECIMAL-01). The
-synthetic fixtures `tests/fixtures/close-flat-side/order-fill.json` (a closing fill) and
+OANDA also sends fields that neither the website nor the pinned OpenAPI spec defines. All but
+`partialFill` are absent from both; OANDA's order endpoint page shows `partialFill` in example
+replies without defining it. A field observed in a provider payload is modelled when it carries
+money or size, or when losing it could change an order. Each is optional, because nothing shows it
+is always sent, and each amount is an exact `Decimal` (OA-DECIMAL-01). The synthetic fixtures
+`tests/fixtures/close-flat-side/order-fill.json` (a closing fill) and
 `tests/fixtures/open-fill/order-fill.json` (an opening fill) carry the observed shapes, and
 `tests/close_flat_side.rs` and `tests/open_fill.rs` decode them and re-encode them with nothing
 dropped.
@@ -196,6 +198,30 @@ the client keeps as `Some(0)`, distinct from an absent field's `None`. A zero ca
 the costs enter `pl`, `realizedPL` or `accountBalance`, so none of these is recorded; the
 [behaviour guide](behaviour-guide.md#fills-money-and-pnl) says so. The fixtures' values are
 synthetic.
+
+The order fields below carry neither money nor size. They are modelled because a caller that
+replaces an order cannot otherwise tell that it carries a setting the replacement would lose.
+OANDA documents none of them, except that its order endpoint page shows `partialFill` in example
+replies without defining it, so their effect is unknown. `tests/undocumented_order_fields.rs`
+decodes synthetic rows with and without each. "October" is the Practice recordings of 2026-10-12
+on one hedging account; "December" is those of 2026-12-22 on a netting and a hedging account.
+
+| Field | Definitions | Client | Values seen | Seen in |
+| --- | --- | --- | --- | --- |
+| `triggerMode` | `StopLossOrder`, `TrailingStopLossOrder`, `StopLossOrderTransaction`, `TrailingStopLossOrderTransaction`, `StopLossDetails`, `TrailingStopLossDetails` | `Option<OrderTriggerMode>` | `TOP_OF_BOOK` | December |
+| `triggerMode` | `StopOrder`, `StopOrderTransaction`, `StopOrderRejectTransaction` | `Option<OrderTriggerMode>` | `TOP_OF_BOOK` | October |
+| `partialFill` | `LimitOrder` | `Option<OrderPartialFill>` | `DEFAULT_FILL` | December |
+| `partialFill` | `StopOrder`, `MarketIfTouchedOrder` | `Option<OrderPartialFill>` | `DEFAULT_FILL` | October |
+| `partialFill` | `LimitOrderTransaction` | `Option<OrderPartialFill>` | `DEFAULT` | December |
+| `partialFill` | `StopOrderTransaction`, `MarketIfTouchedOrderTransaction`, `LimitOrderRejectTransaction`, `StopOrderRejectTransaction`, `MarketIfTouchedOrderRejectTransaction` | `Option<OrderPartialFill>` | `DEFAULT` | October |
+| `closedTradeID`, `tradeCloseTransactionID` | `OrderCancelTransaction` with the reason `LINKED_TRADE_CLOSED` | `Option<TradeID>`, `Option<TransactionID>` | Transaction ids | December |
+
+`StopLossOrderRejectTransaction` and `TrailingStopLossOrderRejectTransaction` do not carry
+`triggerMode`, because neither reject has been recorded.
+
+No request with `triggerMode` or `partialFill` has been observed. The stop details serve replies
+and requests, so the client refuses to send details that state a `triggerMode`; a caller that
+copies them from a reply clears the field first. No request model has `partialFill`.
 
 ## Stream record and transport bounds
 

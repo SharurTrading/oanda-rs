@@ -409,6 +409,17 @@ pub struct LimitOrder {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `partialFill` OANDA states.
+    ///
+    /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
+    /// on pending orders in Practice recordings of 2026-12-22 on a netting and a hedging account,
+    /// always as `DEFAULT_FILL`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "partialFill",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub partial_fill: Option<OrderPartialFill>,
     /// `TakeProfitDetails` specifies the details of a Take Profit Order to be created on behalf of a client. This
     /// may happen when an Order is filled that opens a Trade requiring a Take Profit, or when a Trade’s
     /// dependent Take Profit Order is modified directly through the Trade.
@@ -598,6 +609,28 @@ pub struct StopOrder {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `triggerMode` OANDA states.
+    ///
+    /// OANDA documents neither this field nor its values. Observed on pending orders in Practice
+    /// recordings of 2026-10-12 on one hedging account, always as `TOP_OF_BOOK`. `None` when OANDA does
+    /// not send it.
+    #[serde(
+        rename = "triggerMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trigger_mode: Option<OrderTriggerMode>,
+    /// The `partialFill` OANDA states.
+    ///
+    /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
+    /// on pending orders in Practice recordings of 2026-10-12 on one hedging account, always as
+    /// `DEFAULT_FILL`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "partialFill",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub partial_fill: Option<OrderPartialFill>,
     /// `TakeProfitDetails` specifies the details of a Take Profit Order to be created on behalf of a client. This
     /// may happen when an Order is filled that opens a Trade requiring a Take Profit, or when a Trade’s
     /// dependent Take Profit Order is modified directly through the Trade.
@@ -789,6 +822,17 @@ pub struct MarketIfTouchedOrder {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `partialFill` OANDA states.
+    ///
+    /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
+    /// on pending orders in Practice recordings of 2026-10-12 on one hedging account, always as
+    /// `DEFAULT_FILL`. `None` when OANDA does not send it.
+    #[serde(
+        rename = "partialFill",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub partial_fill: Option<OrderPartialFill>,
     /// The Market price at the time when the `MarketIfTouched` Order was created.
     #[serde(
         rename = "initialMarketPrice",
@@ -1130,6 +1174,17 @@ pub struct StopLossOrder {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `triggerMode` OANDA states.
+    ///
+    /// OANDA documents neither this field nor its values. Observed on pending orders in Practice
+    /// recordings of 2026-12-22 on a netting and a hedging account, always as `TOP_OF_BOOK`. `None`
+    /// when OANDA does not send it.
+    #[serde(
+        rename = "triggerMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trigger_mode: Option<OrderTriggerMode>,
     /// Flag indicating that the Stop Loss Order is guaranteed. The default value depends on the
     /// `GuaranteedStopLossOrderMode` of the account, if it is REQUIRED, the default will be true, for DISABLED or
     /// ENABLED the default is false. Deprecated: Will be removed in a future API update.
@@ -1433,6 +1488,17 @@ pub struct TrailingStopLossOrder {
     /// and “BID”, and for short trades “DEFAULT” and “ASK” are valid.
     #[serde(rename = "triggerCondition")]
     pub trigger_condition: OrderTriggerCondition,
+    /// The `triggerMode` OANDA states.
+    ///
+    /// OANDA documents neither this field nor its values. Observed on pending orders in Practice
+    /// recordings of 2026-12-22 on a netting and a hedging account, always as `TOP_OF_BOOK`. `None`
+    /// when OANDA does not send it.
+    #[serde(
+        rename = "triggerMode",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub trigger_mode: Option<OrderTriggerMode>,
     /// The trigger price for the Trailing Stop Loss Order. The trailing stop value will trail (follow) the
     /// market price by the TSL order’s configured “distance” as the market price moves in the winning
     /// direction. If the market price moves to a level that is equal to or worse than the trailing stop value,
@@ -2346,6 +2412,41 @@ provider_enum! {
         Ask => "ASK",
         /// Trigger an Order by comparing its price to the midpoint regardless of whether it is long or short.
         Mid => "MID",
+        ;
+        /// An unrecognized provider value, preserved for forward compatibility.
+        Unknown(String),
+    }
+}
+
+provider_enum! {
+    /// The `triggerMode` OANDA states on a stop.
+    ///
+    /// OANDA documents neither the field nor its values. The one spelling was observed in Practice
+    /// recordings of 2026-10-12 and 2026-12-22, and what it does was not tested.
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[non_exhaustive]
+    pub enum OrderTriggerMode {
+        /// Stated on every observed stop, stop-loss and trailing-stop order.
+        TopOfBook => "TOP_OF_BOOK",
+        ;
+        /// An unrecognized provider value, preserved for forward compatibility.
+        Unknown(String),
+    }
+}
+
+provider_enum! {
+    /// The `partialFill` OANDA states on a resting order.
+    ///
+    /// OANDA's order endpoint page shows the field in example replies but never defines it. Both
+    /// spellings were observed in Practice recordings of 2026-10-12 and 2026-12-22, and what they do
+    /// was not tested.
+    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+    #[non_exhaustive]
+    pub enum OrderPartialFill {
+        /// Stated in transactions.
+        Default => "DEFAULT",
+        /// Stated in order reads.
+        DefaultFill => "DEFAULT_FILL",
         ;
         /// An unrecognized provider value, preserved for forward compatibility.
         Unknown(String),

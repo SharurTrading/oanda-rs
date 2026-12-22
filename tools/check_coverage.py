@@ -218,7 +218,8 @@ def check_operation_names(ledger, source):
     """
     errors = []
     block = re.search(r'^operations! \{\n(.*?)^\}', source, re.S | re.M)
-    rows = re.findall(r'^\s*(\w+) => "(\w+)",$', block.group(1), re.M) if block else []
+    text = re.sub(r'//.*', '', block.group(1)) if block else ''
+    rows = re.findall(r'(\w+)\s*=>\s*"(\w+)"', text)
     names = [name for _, name in rows]
     methods = {op['public_method'] for op in ledger['operations']} | {'fetch_page'}
     for name in sorted(methods - set(names)):

@@ -513,6 +513,7 @@ impl RecordCapture {
 #[allow(clippy::expect_used, clippy::panic)]
 pub(crate) mod tests {
     use super::*;
+    use crate::test_support::unblocked;
     use futures_util::FutureExt;
 
     /// A recording and its receiver, for tests that capture without a server.
@@ -559,32 +560,36 @@ pub(crate) mod tests {
 
     #[test]
     fn the_queue_is_bounded_keeps_what_it_accepted_and_marks_each_loss_in_place() {
-        let (recording, mut receiver) = recording(charge(3) + charge(3));
-        push(&recording, b"one");
-        push(&recording, b"12345678901234567890");
-        push(&recording, b"1234567890");
-        push(&recording, b"two");
-        push(&recording, b"late");
-        assert_eq!(summary(receiver.try_recv()), "one");
-        push(&recording, b"six");
-        assert_eq!(summary(receiver.try_recv()), "lost 2 of 30");
-        assert_eq!(summary(receiver.try_recv()), "two");
-        assert_eq!(summary(receiver.try_recv()), "lost 1 of 4");
-        assert_eq!(summary(receiver.try_recv()), "six");
-        assert_eq!(summary(receiver.try_recv()), "none");
+        unblocked(|| async {
+            let (recording, mut receiver) = recording(charge(3) + charge(3));
+            push(&recording, b"one");
+            push(&recording, b"12345678901234567890");
+            push(&recording, b"1234567890");
+            push(&recording, b"two");
+            push(&recording, b"late");
+            assert_eq!(summary(receiver.try_recv()), "one");
+            push(&recording, b"six");
+            assert_eq!(summary(receiver.try_recv()), "lost 2 of 30");
+            assert_eq!(summary(receiver.try_recv()), "two");
+            assert_eq!(summary(receiver.try_recv()), "lost 1 of 4");
+            assert_eq!(summary(receiver.try_recv()), "six");
+            assert_eq!(summary(receiver.try_recv()), "none");
+        });
     }
 
     #[test]
     fn empty_bodies_are_charged_too() {
-        let (recording, mut receiver) = recording(charge(0) * 3);
-        for _ in 0..1000 {
-            push(&recording, b"");
-        }
-        for _ in 0..3 {
-            assert_eq!(summary(receiver.try_recv()), "");
-        }
-        assert_eq!(summary(receiver.try_recv()), "lost 997 of 0");
-        assert_eq!(summary(receiver.try_recv()), "none");
+        unblocked(|| async {
+            let (recording, mut receiver) = recording(charge(0) * 3);
+            for _ in 0..1000 {
+                push(&recording, b"");
+            }
+            for _ in 0..3 {
+                assert_eq!(summary(receiver.try_recv()), "");
+            }
+            assert_eq!(summary(receiver.try_recv()), "lost 997 of 0");
+            assert_eq!(summary(receiver.try_recv()), "none");
+        });
     }
 
     #[test]
@@ -606,17 +611,44 @@ pub(crate) mod tests {
 
     #[test]
     fn a_payload_that_cannot_be_queued_is_never_copied() {
-        let (full, mut receiver) = recording(charge(3));
-        push(&full, b"one");
-        full.deliver(None, PayloadCompleteness::Complete, 1000, || {
-            panic!("copied a payload that a full queue refuses")
+        unblocked(|| async {
+            let (full, mut receiver) = recording(charge(3));
+            push(&full, b"one");
+            full.deliver(None, PayloadCompleteness::Complete, 1000, || {
+                panic!("copied a payload that a full queue refuses")
+            });
+            assert_eq!(summary(receiver.try_recv()), "one");
+            assert_eq!(summary(receiver.try_recv()), "lost 1 of 1000");
+            assert_eq!(summary(receiver.try_recv()), "none");
+            drop(receiver);
+            full.deliver(None, PayloadCompleteness::Complete, 1, || {
+                panic!("copied a payload that nobody can receive")
+            });
         });
-        assert_eq!(summary(receiver.try_recv()), "one");
-        assert_eq!(summary(receiver.try_recv()), "lost 1 of 1000");
-        assert_eq!(summary(receiver.try_recv()), "none");
-        drop(receiver);
-        full.deliver(None, PayloadCompleteness::Complete, 1, || {
-            panic!("copied a payload that nobody can receive")
+    }
+
+    #[test]
+    fn a_payload_whose_room_is_taken_while_it_is_copied_is_reported_lost() {
+        unblocked(|| async {
+            let (recording, mut receiver) = recording(charge(3));
+            recording.deliver(None, PayloadCompleteness::Complete, 3, || {
+                push(&recording, b"two");
+                b"one".as_slice().into()
+            });
+            assert_eq!(summary(receiver.try_recv()), "two");
+            assert_eq!(summary(receiver.try_recv()), "lost 1 of 3");
+            assert_eq!(summary(receiver.try_recv()), "none");
+        });
+    }
+
+    #[test]
+    fn a_loss_alone_wakes_a_waiting_receiver() {
+        unblocked(|| async {
+            let (recording, mut receiver) = recording(1);
+            let waiting = tokio::spawn(async move { summary(receiver.recv().await) });
+            tokio::task::yield_now().await;
+            push(&recording, b"too large");
+            assert_eq!(in_time(waiting).await, "lost 1 of 9");
         });
     }
 

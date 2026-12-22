@@ -79,6 +79,19 @@ class OperationNames(unittest.TestCase):
         self.assertEqual(self.errors(source=source), [
             "method sends its request under another operation: close_trade: ['CancelOrder']"])
 
+    def test_an_extra_row_fails_however_it_is_written(self):
+        for row in ('Extra => "extra_call",', 'Extra => "extra_call", // later',
+                    'Extra=>"extra_call",'):
+            with self.subTest(row=row):
+                source = self.source.replace('operations! {\n', f'operations! {{\n    {row}\n')
+                self.assertIn('Operation names no ledger operation: extra_call',
+                              self.errors(source=source))
+
+    def test_a_commented_out_row_does_not_count(self):
+        source = self.source.replace('    CloseTrade => ', '    // CloseTrade => ')
+        self.assertEqual(self.errors(source=source),
+                         ['operation missing from Operation: close_trade'])
+
     def test_a_missing_enum_fails(self):
         source = self.source.replace('operations! {', 'other! {')
         self.assertEqual(len(self.errors(source=source)), len(self.ledger['operations']) + 1)

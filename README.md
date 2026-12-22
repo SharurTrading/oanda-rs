@@ -280,8 +280,9 @@ has an example that runs offline and the full contract. In short:
   `NotRead`.
 - The handle shares fences, admission and connections with the client it came from. Derive one per
   call or stream to match payloads to results.
-- The queue is bounded by `max_bytes`. A slow, failed or dropped consumer never delays or changes a
-  call; payloads that do not fit are dropped and reported in place as `PayloadEvent::Lost`.
+- The queue is bounded by `max_bytes`. A slow, failed or dropped consumer never makes a call wait for
+  room or changes its result; payloads that do not fit are dropped and reported in place as
+  `PayloadEvent::Lost`.
 - Queueing a payload wakes a task waiting in `recv`, so that task's waker runs inside the call and
   must neither block nor panic. Tokio's wakers only schedule the task.
 - Act on the call's result, not on its payload, which can be received just before an uncertain

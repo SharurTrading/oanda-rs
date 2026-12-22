@@ -19,7 +19,9 @@ use tokio::{io::AsyncWriteExt, net::TcpListener};
 use url::Url;
 
 mod support;
-use support::{fixture_client, held_stream, http, keepalive_server, read_request, server, servers};
+use support::{
+    fixture_client, held_stream, http, keepalive_server, read_request, server, servers, unblocked,
+};
 
 const LARGE: usize = 64 * 1024 * 1024;
 const MAX_RECORD: usize = 1024 * 1024;
@@ -70,28 +72,6 @@ fn next(receiver: &mut PayloadReceiver) -> Payload {
 fn assert_empty(receiver: &mut PayloadReceiver) {
     let event = receiver.try_recv();
     assert!(event.is_none(), "unexpected {event:?}");
-}
-
-/// Run a test on its own thread, so that a call blocking its thread fails this test by name.
-/// A Tokio timeout could not fire there.
-fn unblocked<F: Future<Output = ()>>(test: impl FnOnce() -> F + Send + 'static) {
-    let (finished, wait) = std::sync::mpsc::channel();
-    let thread = std::thread::spawn(move || {
-        tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("runtime")
-            .block_on(test());
-        finished.send(()).expect("test waits");
-    });
-    assert_ne!(
-        wait.recv_timeout(Duration::from_secs(20)),
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout),
-        "capture blocked the call's thread"
-    );
-    if let Err(panic) = thread.join() {
-        std::panic::resume_unwind(panic);
-    }
 }
 
 fn is_ambiguous<T, R>(result: &Result<T, OperationError<R>>) -> bool {

@@ -239,15 +239,15 @@ impl Client {
     /// [`ClientBuilder::max_response_bytes`] (8 MiB by default). Capture busy price streams
     /// through their own handle, so that prices cannot crowd out a mutation's reply.
     ///
-    /// The worst case held in memory is `max_bytes` and one loss marker, plus what is still arriving: for each call
-    /// in progress, a body up to the response limit, and for each open stream, its existing
-    /// backlog of up to 16 MiB. Those buffers exist without capture and can briefly take about
+    /// The worst case held in memory is `max_bytes` and one loss marker, plus what is still
+    /// arriving: for each call in progress, a body up to the response limit, and for each open
+    /// stream, its existing backlog of up to 16 MiB. Those buffers exist without capture and can briefly take about
     /// twice their content while they grow. Capture adds one more copy at a time while it
     /// queues: a body when its spare capacity is trimmed, or a stream record of up to 1 MiB.
     ///
     /// Dropping, or failing, a captured stream queues its unreturned backlog in one step on
-    /// the current thread. That takes time for a very large backlog: release builds measured 1
-    /// to 46 ms for 1.4 MiB, and more than half a second for 16 MiB of one-byte records.
+    /// the current thread. Expect up to a few tens of milliseconds for a typical backlog, and
+    /// longer for a very large one made of tiny records.
     ///
     /// # Privacy
     ///

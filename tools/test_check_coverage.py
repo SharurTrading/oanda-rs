@@ -105,6 +105,7 @@ class DecimalFields(unittest.TestCase):
             f'{before}pub struct Widget {{\n{fields}\n}}\n{extra}')
 
     def field(self, module, kind, attribute='with'):
+        attribute = f'default, {attribute}' if module == 'optional' else attribute
         return f'    #[serde({attribute} = "crate::decimal_wire::{module}")]\n    pub size: {kind},'
 
     def test_every_checked_in_field_uses_the_exact_format(self):
@@ -123,7 +124,9 @@ class DecimalFields(unittest.TestCase):
     def test_the_two_covered_forms_pass(self):
         for fields in (self.field('required', 'Decimal'),
                        self.field('required', 'rust_decimal::Decimal'),
-                       self.field('optional', 'Option<Decimal>')):
+                       self.field('optional', 'Option<Decimal>'),
+                       self.field('optional', 'std::option::Option<::rust_decimal::Decimal>'),
+                       self.field('required', 'Decimal').replace('(', '(rename = "a]b", ')):
             with self.subTest(fields=fields):
                 self.assertEqual(self.errors(fields), [])
 
@@ -139,6 +142,24 @@ class DecimalFields(unittest.TestCase):
                 ('required', '    // ' + self.field('required', 'Decimal').strip())):
             with self.subTest(fields=fields):
                 self.assertEqual(self.errors(fields), [missing + module])
+
+    def test_an_optional_field_that_is_read_needs_a_bare_default(self):
+        whole = self.field('optional', 'Option<Decimal>')
+        for other in ('', 'default = "size", ', 'rename = "default", '):
+            with self.subTest(other=other):
+                fields = whole.replace('default, ', other)
+                self.assertEqual(self.errors(fields),
+                                 ['optional decimal field without default: Widget.size'])
+                self.assertEqual(self.errors(fields, before='#[derive(Serialize)]\n'), [])
+
+    def test_no_attribute_text_hides_a_derive(self):
+        for reason in ('provider names; kept as sent', 'one } two', 'a \\" quote; b', '// a; b'):
+            with self.subTest(reason=reason):
+                before = ('#[derive(Serialize, Deserialize)]\n'
+                          f'#[allow(non_snake_case, reason = "{reason}")]\n')
+                self.assertEqual(
+                    self.errors('    pub size: Decimal,', before=before),
+                    ['decimal field without its exact wire format: Widget.size: decimal_wire::required'])
 
     def test_a_form_the_format_does_not_cover_fails(self):
         for kind in ('Vec<Decimal>', 'Option<Vec<Decimal>>', 'crate::Patch<Decimal>',

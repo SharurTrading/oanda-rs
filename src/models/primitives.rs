@@ -5,10 +5,19 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 /// Exact OANDA decimal number.
+///
+/// Serializing or reading one directly uses `rust_decimal`'s own format, which other crates'
+/// features can change.
 pub type DecimalNumber = Decimal;
 /// Exact account-currency units.
+///
+/// Serializing or reading one directly uses `rust_decimal`'s own format, which other crates'
+/// features can change.
 pub type AccountUnits = Decimal;
 /// Exact provider price.
+///
+/// Serializing or reading one directly uses `rust_decimal`'s own format, which other crates'
+/// features can change.
 pub type PriceValue = Decimal;
 
 /// A tag associated with an entity.

@@ -171,18 +171,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "decimal-features"
-version = "0.0.0"
-dependencies = [
- "oanda-client",
- "rust_decimal",
- "serde",
- "serde_json",
- "tokio",
- "url",
-]
-
-[[package]]
 name = "displaydoc"
 version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1069,7 +1057,6 @@ dependencies = [
  "serde",
  "serde_json",
  "wasm-bindgen",
- "zmij",
 ]
 
 [[package]]

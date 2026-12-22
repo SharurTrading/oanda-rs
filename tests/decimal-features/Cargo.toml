@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: MIT-0
 
 # Builds `oanda-client` as a dependent whose build also turns on other `rust_decimal` features.
-# A separate package keeps those features out of the client's own tests.
+# A separate package keeps those features out of the client's own tests, and its own workspace
+# leaves the client free to be a member of another one.
+[workspace]
+
 [package]
 name = "decimal-features"
 version = "0.0.0"
@@ -23,9 +26,20 @@ serde_json = "1.0.151"
 tokio = { version = "1.53.1", features = ["macros", "rt", "net", "io-util", "time"] }
 url = "2.5.9"
 
+# The same table as the client.
 [lints.rust]
 missing_docs = "warn"
 unsafe_code = "forbid"
 
 [lints.clippy]
 pedantic = { level = "deny", priority = -1 }
+# Endpoint contracts return OperationError<R> with the endpoint's typed
+# rejection payload inline (OA-COVERAGE-01), so several Err variants exceed
+# the 128-byte threshold. Boxing the public Err is a SemVer-breaking redesign
+# tracked separately; the inline typed rejection is the deliberate contract
+# shape until that lands.
+result_large_err = "allow"
+await_holding_lock = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"

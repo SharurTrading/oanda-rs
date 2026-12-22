@@ -39,6 +39,11 @@ even when the wire format is unchanged.
    ships only the release surface (`src/`, `examples/`, `tests/`, changelog,
    lockfile, license, README, security policy); repository tooling under
    `tools/`, the docs, the pinned spec, and CI never publish.
+   `tests/decimal-features` has its own lock file, which also records this
+   crate's version and dependencies. After changing either in `Cargo.toml`, run
+   `cargo update --manifest-path tests/decimal-features/Cargo.toml oanda-client`;
+   CI builds it with `--locked` and fails while it is out of date. Dependabot
+   updates it separately from the root lock file.
 3. Write the `## [X.Y.Z] - YYYY-MM-DD` section in `CHANGELOG.md` from the
    changes since the last published version, dated with the actual release
    date, and update its comparison link. Before the first publication the
@@ -59,15 +64,18 @@ even when the wire format is unchanged.
    cargo fmt --all --check
    cargo clippy --all-targets --all-features -- -D warnings
    cargo test --all-features
-   cargo clippy -p decimal-features --all-targets --all-features -- -D warnings
-   cargo test -p decimal-features --features serde-float
-   cargo test -p decimal-features --features serde-arbitrary-precision
-   cargo test -p decimal-features --all-features
+   cargo fmt --manifest-path tests/decimal-features/Cargo.toml -- --check
+   cargo clippy --manifest-path tests/decimal-features/Cargo.toml --target-dir target --all-targets --all-features -- -D warnings
+   cargo test --manifest-path tests/decimal-features/Cargo.toml --target-dir target --features serde-float
+   cargo test --manifest-path tests/decimal-features/Cargo.toml --target-dir target --features serde-arbitrary-precision
+   cargo test --manifest-path tests/decimal-features/Cargo.toml --target-dir target --all-features
    RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
    python3 tools/check_coverage.py
    python3 -m unittest discover -s tools -p 'test_*.py'
    cargo deny check
+   cargo deny --manifest-path tests/decimal-features/Cargo.toml check
    cargo audit
+   cargo audit --file tests/decimal-features/Cargo.lock
    cargo publish --dry-run --locked
    ```
 

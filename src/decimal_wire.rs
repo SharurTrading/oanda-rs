@@ -34,7 +34,7 @@ pub(crate) mod optional {
     use serde::{Deserialize, Deserializer, Serializer, de::Error as _};
 
     /// Write a string with the value's exact digits and scale, or null.
-    #[allow(
+    #[expect(
         clippy::ref_option,
         reason = "serde passes a reference to the whole field"
     )]

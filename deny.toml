@@ -17,6 +17,8 @@ allow = [
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Only for unpublished packages, such as the one in tests/decimal-features.
+allow-wildcard-paths = true
 highlight = "all"
 
 [advisories]

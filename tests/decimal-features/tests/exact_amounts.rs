@@ -9,14 +9,13 @@
 )]
 
 use oanda_client::models::{
-    ClientPrice, InstrumentCommission, Order, TakeProfitDetails, Transaction,
+    ClientPrice, DecimalNumber, InstrumentCommission, Order, TakeProfitDetails, Transaction,
 };
 use oanda_client::pricing::{InstrumentCandlesQuery, LatestCandlesQuery};
 use oanda_client::{
     AccountID, CandleSpecification, Client, InstrumentName, OrderSpecifier, PositionCloseoutUnits,
     TradeCloseoutUnits, TradeSpecifier,
 };
-use rust_decimal::Decimal;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -70,7 +69,7 @@ fn assert_rewritten<T: Serialize + DeserializeOwned>(wire: &str) {
 
 #[test]
 fn the_build_has_the_features_it_claims_to_test() {
-    let amount: Decimal = AMOUNT.parse().expect("amount");
+    let amount: DecimalNumber = AMOUNT.parse().expect("amount");
     let own = serde_json::to_string(&amount).expect("dependency writer");
     let exact = match (
         cfg!(feature = "serde-float"),

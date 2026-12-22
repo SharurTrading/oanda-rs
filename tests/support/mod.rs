@@ -30,7 +30,8 @@ mod thread;
 pub use client::{fixture_client, fixture_client_with};
 pub use clock::keep_clock_frozen;
 pub use loopback::{
-    counting_rest_loopback, loopback, rate_limit_loopback, serve_socket, stall_first_loopback,
+    counting_rest_loopback, loopback, rate_limit_loopback, recording_rest_loopback, serve_socket,
+    stall_first_loopback,
 };
 pub use server::{http, keepalive_server, read_request, server, servers};
 pub use stream::{HeldStream, held_stream};

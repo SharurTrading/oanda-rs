@@ -209,6 +209,11 @@ environment variables set, run `cargo run --example practice_account`. Select
   Provider IDs and timestamps have dedicated types. `Timestamp` accepts RFC3339 and signed Unix
   seconds with up to nine fractional digits and writes nine-digit UTC RFC3339.
   It rejects leap seconds. `into_inner()` returns a `jiff::Timestamp`.
+- An identifier in a request path is percent-encoded as one segment. `.` and `..` cannot be
+  protected that way, because a URL resolves them to another path, so an operation whose path
+  would name one returns `Error::InvalidIdentifier` with `InvalidIdKind::DotSegment` and sends
+  nothing. They are still accepted at construction, in request bodies and queries, and in
+  replies, so a reply that contains one decodes and keeps its evidence.
 - REST response bodies are bounded. Clients built with the same `Admission` owner share
   local rate admission and provider cooldown, which honours both `Retry-After` forms RFC
   9110 defines. Clones also share that owner. Requests are single-attempt; a mutation is never

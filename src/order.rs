@@ -140,7 +140,7 @@ impl Client {
         crate::ApiResponse<CreateOrderResponse>,
         crate::OperationError<CreateOrderRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/orders");
         self.execute(
             RequestParts::new(Operation::CreateOrder, Method::POST, &path)
@@ -217,7 +217,7 @@ impl Client {
         crate::ApiResponse<ListOrdersResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/orders");
         let request = RequestParts::new(Operation::ListOrders, Method::GET, &path);
         let request = match query {
@@ -259,7 +259,7 @@ impl Client {
         crate::ApiResponse<ListPendingOrdersResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/pendingOrders");
         self.execute(RequestParts::new(
             Operation::ListPendingOrders,
@@ -302,8 +302,8 @@ impl Client {
         crate::ApiResponse<OrderDetailsResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let order_specifier_encoded = crate::client::segment(order_specifier.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let order_specifier_encoded = crate::client::segment(order_specifier.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/orders/{order_specifier_encoded}");
         self.execute(RequestParts::new(
             Operation::OrderDetails,
@@ -458,8 +458,8 @@ impl Client {
         crate::ApiResponse<ReplaceOrderResponse>,
         crate::OperationError<ReplaceOrderRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let order_specifier_encoded = crate::client::segment(order_specifier.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let order_specifier_encoded = crate::client::segment(order_specifier.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/orders/{order_specifier_encoded}");
         self.execute(
             RequestParts::new(Operation::ReplaceOrder, Method::PUT, &path)
@@ -550,8 +550,8 @@ impl Client {
         crate::ApiResponse<CancelOrderResponse>,
         crate::OperationError<CancelOrderRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let order_specifier_encoded = crate::client::segment(order_specifier.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let order_specifier_encoded = crate::client::segment(order_specifier.as_str())?;
         let path =
             format!("/v3/accounts/{account_id_encoded}/orders/{order_specifier_encoded}/cancel");
         self.execute(
@@ -675,8 +675,8 @@ impl Client {
         crate::ApiResponse<UpdateOrderClientExtensionsResponse>,
         crate::OperationError<UpdateOrderClientExtensionsRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let order_specifier_encoded = crate::client::segment(order_specifier.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let order_specifier_encoded = crate::client::segment(order_specifier.as_str())?;
         let path = format!(
             "/v3/accounts/{account_id_encoded}/orders/{order_specifier_encoded}/clientExtensions"
         );

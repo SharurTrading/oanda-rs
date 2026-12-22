@@ -406,8 +406,8 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for an invalid query, exhausted stream capacity, transport failure, or
-    /// provider rejection.
+    /// Returns an error for an account identifier that a path cannot name, an invalid query,
+    /// exhausted stream capacity, transport failure, or provider rejection.
     pub async fn stream_pricing(
         &self,
         account: &AccountID,
@@ -415,7 +415,7 @@ impl Client {
     ) -> Result<HttpStream<PriceStreamEvent>> {
         let path = format!(
             "/v3/accounts/{}/pricing/stream",
-            crate::client::segment(account.as_str())
+            crate::client::segment(account.as_str())?
         );
         self.open_http_stream(Operation::StreamPricing, &path, Some(query), decode_price)
             .await
@@ -425,14 +425,15 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns an error for exhausted stream capacity, transport failure, or provider rejection.
+    /// Returns an error for an account identifier that a path cannot name, exhausted stream
+    /// capacity, transport failure, or provider rejection.
     pub async fn stream_transactions(
         &self,
         account: &AccountID,
     ) -> Result<HttpStream<TransactionStreamEvent>> {
         let path = format!(
             "/v3/accounts/{}/transactions/stream",
-            crate::client::segment(account.as_str())
+            crate::client::segment(account.as_str())?
         );
         self.open_http_stream(
             Operation::StreamTransactions,

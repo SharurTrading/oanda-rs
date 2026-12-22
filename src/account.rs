@@ -76,7 +76,7 @@ impl Client {
         crate::ApiResponse<AccountDetailsResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}");
         self.execute(RequestParts::new(
             Operation::AccountDetails,
@@ -118,7 +118,7 @@ impl Client {
         crate::ApiResponse<AccountSummaryResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/summary");
         self.execute(RequestParts::new(
             Operation::AccountSummary,
@@ -189,7 +189,7 @@ impl Client {
         crate::ApiResponse<AccountInstrumentsResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/instruments");
         let request = RequestParts::new(Operation::AccountInstruments, Method::GET, &path);
         let request = match query {
@@ -297,7 +297,7 @@ impl Client {
         crate::ApiResponse<ConfigureAccountResponse>,
         crate::OperationError<ConfigureAccountRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/configuration");
         self.execute(
             RequestParts::new(Operation::ConfigureAccount, Method::PATCH, &path)
@@ -366,7 +366,7 @@ impl Client {
         crate::ApiResponse<AccountChangesResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/changes");
         let request = RequestParts::new(Operation::AccountChanges, Method::GET, &path);
         let request = match query {

@@ -99,7 +99,7 @@ impl Client {
         crate::ApiResponse<ListTransactionsResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/transactions");
         let request = RequestParts::new(Operation::ListTransactions, Method::GET, &path);
         let request = match query {
@@ -146,8 +146,8 @@ impl Client {
         crate::ApiResponse<TransactionDetailsResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let transaction_id_encoded = crate::client::segment(transaction_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let transaction_id_encoded = crate::client::segment(transaction_id.as_str())?;
         let path =
             format!("/v3/accounts/{account_id_encoded}/transactions/{transaction_id_encoded}");
         self.execute(RequestParts::new(
@@ -221,7 +221,7 @@ impl Client {
         crate::ApiResponse<TransactionsByIdRangeResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/transactions/idrange");
         self.execute(
             RequestParts::new(Operation::TransactionsByIdRange, Method::GET, &path).query(query)?,
@@ -285,7 +285,7 @@ impl Client {
         crate::ApiResponse<TransactionsSinceIdResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/transactions/sinceid");
         self.execute(
             RequestParts::new(Operation::TransactionsSinceId, Method::GET, &path).query(query)?,

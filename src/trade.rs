@@ -85,7 +85,7 @@ impl Client {
         crate::ApiResponse<ListTradesResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/trades");
         let request = RequestParts::new(Operation::ListTrades, Method::GET, &path);
         let request = match query {
@@ -127,7 +127,7 @@ impl Client {
         crate::ApiResponse<ListOpenTradesResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/openTrades");
         self.execute(RequestParts::new(
             Operation::ListOpenTrades,
@@ -170,8 +170,8 @@ impl Client {
         crate::ApiResponse<TradeDetailsResponse>,
         crate::OperationError<crate::GenericRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let trade_specifier_encoded = crate::client::segment(trade_specifier.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let trade_specifier_encoded = crate::client::segment(trade_specifier.as_str())?;
         let path = format!("/v3/accounts/{account_id_encoded}/trades/{trade_specifier_encoded}");
         self.execute(RequestParts::new(
             Operation::TradeDetails,
@@ -297,8 +297,8 @@ impl Client {
         crate::ApiResponse<CloseTradeResponse>,
         crate::OperationError<CloseTradeRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let trade_specifier_encoded = crate::client::segment(trade_specifier.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let trade_specifier_encoded = crate::client::segment(trade_specifier.as_str())?;
         let path =
             format!("/v3/accounts/{account_id_encoded}/trades/{trade_specifier_encoded}/close");
         self.execute(
@@ -414,8 +414,8 @@ impl Client {
         crate::ApiResponse<UpdateTradeClientExtensionsResponse>,
         crate::OperationError<UpdateTradeClientExtensionsRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let trade_specifier_encoded = crate::client::segment(trade_specifier.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let trade_specifier_encoded = crate::client::segment(trade_specifier.as_str())?;
         let path = format!(
             "/v3/accounts/{account_id_encoded}/trades/{trade_specifier_encoded}/clientExtensions"
         );
@@ -718,8 +718,8 @@ impl Client {
         crate::ApiResponse<SetTradeDependentOrdersResponse>,
         crate::OperationError<SetTradeDependentOrdersRejection>,
     > {
-        let account_id_encoded = crate::client::segment(account_id.as_str());
-        let trade_specifier_encoded = crate::client::segment(trade_specifier.as_str());
+        let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        let trade_specifier_encoded = crate::client::segment(trade_specifier.as_str())?;
         let path =
             format!("/v3/accounts/{account_id_encoded}/trades/{trade_specifier_encoded}/orders");
         self.execute(

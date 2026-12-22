@@ -59,7 +59,7 @@ const MALFORMED: [&str; 33] = [
 ];
 
 /// Plain decimal text with the exact value and scale it decodes to.
-const PLAIN: [(&str, &str); 18] = [
+const PLAIN: [(&str, &str); 20] = [
     ("12", "12"),
     ("+12", "12"),
     ("-12", "-12"),
@@ -73,6 +73,8 @@ const PLAIN: [(&str, &str); 18] = [
     ("1e+3", "1000"),
     ("-1.5e-2", "-0.015"),
     ("1e-02", "0.01"),
+    ("1.2300e-1", "0.12300"),
+    ("1.50e1", "15.0"),
     ("5.e1", "50"),
     (".5e1", "5"),
     ("0e0", "0"),

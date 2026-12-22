@@ -13,9 +13,10 @@ first public release.
 - Refuse malformed decimal text that was previously read as a number: digit-separating
   underscores (`"1_2"` decoded as 12) and a doubly signed exponent (`"1e-+2"` decoded as
   0.01). Prices, units, balances and closeout quantities accept only an optional sign,
-  digits with an optional fraction, and an optional signed exponent. A malformed value is
-  the existing decoding failure, so in a successful mutation response it is
-  `Error::AmbiguousMutation` and fences the account.
+  digits with an optional fraction or a fraction alone, and an optional signed exponent. A
+  malformed value is the existing decoding failure: in a successful mutation response it is
+  `Error::AmbiguousMutation` and fences the account, in a rejection the body is
+  `Supplied::Undecoded`, and in a stream record it is `Error::StreamRecordLoss`.
 - `TradeCloseoutUnits` and `PositionCloseoutUnits` decode exponent notation such as
   `"1e3"` exactly, as every other decimal field already did.
 

@@ -21,6 +21,12 @@ first public release.
   do not fit are reported in place as `PayloadEvent::Lost`. Bytes this client had not read when a
   stream was cut are neither delivered nor reported. Capture is off unless a handle asks for it,
   and existing results, errors and requests are unchanged. Bodies contain account data.
+- Always write amounts as exact decimal strings. The format came from `rust_decimal`, so a crate
+  elsewhere in the same build that enabled its `serde-float` feature made this client send
+  prices, units, distances, the margin rate and candle-query units as floating-point numbers,
+  which could be rounded: units of `0.1234567890123456789012345678` were sent as
+  `0.12345678901234569`. Requests and serialized models no longer depend on the features other
+  crates enable. Builds without that feature write the same bytes as before.
 - Refuse malformed decimal text that was previously read as a number: digit-separating
   underscores (`"1_2"` decoded as 12) and a doubly signed exponent (`"1e-+2"` decoded as
   0.01). Prices, units, balances and closeout quantities accept only an optional sign,

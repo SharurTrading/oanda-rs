@@ -3,7 +3,7 @@
 
 //! Exact closeout quantities and the provider's symbolic closeout instructions.
 
-use crate::decimal_wire::parse_exact;
+use crate::decimal_wire::{parse_exact, required};
 use crate::validation::Validate;
 use crate::{Error, Result};
 use rust_decimal::Decimal;
@@ -39,7 +39,7 @@ impl Serialize for TradeCloseoutUnits {
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         match self {
             Self::All => serializer.serialize_str("ALL"),
-            Self::Units(value) => serializer.collect_str(value),
+            Self::Units(value) => required::serialize(value, serializer),
         }
     }
 }
@@ -61,7 +61,7 @@ impl Serialize for PositionCloseoutUnits {
         match self {
             Self::All => serializer.serialize_str("ALL"),
             Self::None => serializer.serialize_str("NONE"),
-            Self::Units(value) => serializer.collect_str(value),
+            Self::Units(value) => required::serialize(value, serializer),
         }
     }
 }

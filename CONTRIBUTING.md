@@ -20,10 +20,17 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps --locked
 cargo test --all-features --locked --no-fail-fast
+cargo fmt --manifest-path tests/decimal-features/Cargo.toml -- --check
+cargo clippy --manifest-path tests/decimal-features/Cargo.toml --target-dir target --all-targets --all-features --locked -- -D warnings
+cargo test --manifest-path tests/decimal-features/Cargo.toml --target-dir target --features serde-float --locked
+cargo test --manifest-path tests/decimal-features/Cargo.toml --target-dir target --features serde-arbitrary-precision --locked
+cargo test --manifest-path tests/decimal-features/Cargo.toml --target-dir target --all-features --locked
 cargo run --example exit_reserve --locked
 cargo package --locked
 cargo deny --locked check
+cargo deny --manifest-path tests/decimal-features/Cargo.toml --locked check
 cargo audit --file Cargo.lock --deny warnings
+cargo audit --file tests/decimal-features/Cargo.lock --deny warnings
 python3 tools/check_coverage.py
 python3 -m unittest discover -s tools -p 'test_*.py'
 gitleaks git --no-banner --redact --log-opts="--all" .
@@ -35,6 +42,18 @@ ignored read-only live probes.
 
 Integration tests that need a loopback server, an HTTP response or a fixture client use the helpers
 in `tests/support/mod.rs` (`mod support;`) rather than defining their own.
+
+`rust_decimal`'s own format changes with the features other crates enable, so every decimal field
+names this crate's exact format:
+
+- `Decimal`: `#[serde(with = "crate::decimal_wire::required")]`
+- `Option<Decimal>`: `#[serde(default, with = "crate::decimal_wire::optional")]`. Without `default`,
+  a reply that omits the key fails to decode, and after a successful mutation that fences the
+  account.
+
+`tools/check_coverage.py` fails for a field without these; its docstring lists what it cannot see.
+`tests/decimal-features` is a separate package, with its own lock file, that builds the client with
+those features on.
 
 ## Local build cache
 

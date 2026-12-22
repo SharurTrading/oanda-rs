@@ -37,6 +37,13 @@ jobs:
         run: cargo clippy --all-targets --all-features --locked -- -D warnings
       - name: Tests
         run: cargo test --all-features --locked
+      - name: Exact amounts under other rust_decimal features
+        run: |
+          cargo fmt --manifest-path tests/decimal-features/Cargo.toml -- --check
+          cargo clippy --manifest-path tests/decimal-features/Cargo.toml --target-dir target --all-targets --all-features --locked -- -D warnings
+          cargo test --manifest-path tests/decimal-features/Cargo.toml --target-dir target --features serde-float --locked
+          cargo test --manifest-path tests/decimal-features/Cargo.toml --target-dir target --features serde-arbitrary-precision --locked
+          cargo test --manifest-path tests/decimal-features/Cargo.toml --target-dir target --all-features --locked
       - name: Credential-free configuration example
         run: cargo run --example exit_reserve --locked
       - name: Documentation
@@ -69,9 +76,13 @@ jobs:
           fallback: none
           tool: cargo-audit@0.22.2
       - name: cargo deny --locked check
-        run: cargo deny --locked check
+        run: |
+          cargo deny --locked check
+          cargo deny --manifest-path tests/decimal-features/Cargo.toml --locked check
       - name: cargo audit
-        run: cargo audit --file Cargo.lock --deny warnings
+        run: |
+          cargo audit --file Cargo.lock --deny warnings
+          cargo audit --file tests/decimal-features/Cargo.lock --deny warnings
 
   oanda-release-notes:
     name: OANDA release-note drift

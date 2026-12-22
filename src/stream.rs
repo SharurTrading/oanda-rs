@@ -4,9 +4,10 @@
 //! Bounded newline-delimited HTTP streams.
 
 use crate::{
-    AccountID, Client, Error, Result,
+    AccountID, Client, Error, Operation, PayloadCompleteness, Result,
     admission::StreamLease,
     models::{ClientPrice, PricingHeartbeat, Transaction, TransactionHeartbeat},
+    payload::{RecordCapture, ResponseBody},
     validation::Validate,
 };
 use reqwest::Response;
@@ -59,6 +60,8 @@ struct Buffered<E> {
     bytes: Vec<u8>,
     start: usize,
     decoder: fn(&[u8]) -> Result<E>,
+    /// Where each record's bytes go, until the generation ends.
+    capture: Option<RecordCapture>,
 }
 
 impl<E> Buffered<E> {
@@ -94,6 +97,11 @@ impl<E> Buffered<E> {
             if end - self.start > MAX_RECORD_BYTES {
                 return Some(Err(Error::ResponseTooLarge));
             }
+            if end > self.start
+                && let Some(capture) = &mut self.capture
+            {
+                capture.record(&self.bytes[self.start..end], PayloadCompleteness::Complete);
+            }
             // Decode the borrowed slice before compaction; the decoder returns owned evidence.
             let event = (end > self.start).then(|| {
                 (self.decoder)(&self.bytes[self.start..end]).map_err(|error| match error {
@@ -114,6 +122,37 @@ impl<E> Buffered<E> {
             }
         }
     }
+
+    /// End the capture, delivering in order whatever was read and never returned.
+    ///
+    /// The caller sees no typed event for these records. An unfinished last record is marked
+    /// with `tail`. Bytes the HTTP layer still holds are not part of this buffer.
+    fn end_capture(&mut self, tail: PayloadCompleteness) {
+        let Some(mut capture) = self.capture.take() else {
+            return;
+        };
+        let remaining = self.bytes.get(self.start..).unwrap_or_default();
+        for line in remaining.split_inclusive(|byte| *byte == b'\n') {
+            let (record, completeness) = match line.strip_suffix(b"\n") {
+                Some(record) => (
+                    record.strip_suffix(b"\r").unwrap_or(record),
+                    PayloadCompleteness::Complete,
+                ),
+                None => (line, tail),
+            };
+            if record.len() > MAX_RECORD_BYTES {
+                capture.record(&record[..MAX_RECORD_BYTES], PayloadCompleteness::TooLarge);
+            } else if !record.is_empty() {
+                capture.record(record, completeness);
+            }
+        }
+    }
+}
+
+impl<E> Drop for Buffered<E> {
+    fn drop(&mut self) {
+        self.end_capture(PayloadCompleteness::Abandoned);
+    }
 }
 
 /// A finite, owned prefix of an HTTP stream's already buffered records.
@@ -123,7 +162,9 @@ impl<E> Buffered<E> {
 /// It yields records in their original order, continuing after `StreamRecordLoss`
 /// and ending after any other error or after the prefix is exhausted. A nonempty unterminated tail is an explicit
 /// error. Dropping this value discards any undelivered prefix, so closure alone
-/// does not prove that the caller consumed it.
+/// does not prove that the caller consumed it. On a stream opened through
+/// [`Client::with_payload_capture`], the exact bytes of an undelivered prefix still reach the
+/// payload receiver, without typed events.
 #[must_use = "consume the finite prefix and handle errors before claiming it was drained"]
 pub struct BufferedEvents<E> {
     buffered: Buffered<E>,
@@ -158,9 +199,13 @@ impl<E> Iterator for BufferedEvents<E> {
         if let Some(event) = self.buffered.next() {
             self.finished =
                 matches!(&event, Err(error) if !matches!(error, Error::StreamRecordLoss { .. }));
+            if self.finished {
+                self.buffered.end_capture(PayloadCompleteness::Abandoned);
+            }
             return Some(event);
         }
         self.finished = true;
+        self.buffered.end_capture(PayloadCompleteness::Abandoned);
         match self.buffered.remaining() {
             Ok(0) => None,
             Ok(bytes) => Some(Err(Error::IncompleteStreamRecord { bytes })),
@@ -172,6 +217,10 @@ impl<E> Iterator for BufferedEvents<E> {
 impl<E> std::iter::FusedIterator for BufferedEvents<E> {}
 
 /// An owned HTTP stream. Dropping it closes the connection and releases its slot.
+///
+/// Dropping it also discards records that were read but not returned, except that a stream
+/// opened through [`Client::with_payload_capture`] still delivers their exact bytes to the
+/// payload receiver.
 pub struct HttpStream<E> {
     response: Option<Response>,
     buffered: Buffered<E>,
@@ -184,6 +233,12 @@ impl<E> HttpStream<E> {
         self.ended = true;
         self.response.take();
         self.lease.take();
+    }
+
+    /// End a generation that lost its continuity.
+    fn fail(&mut self) {
+        self.finish();
+        self.buffered.end_capture(PayloadCompleteness::Interrupted);
     }
 
     /// Closes network ingress and transfers exactly the already buffered prefix.
@@ -221,17 +276,17 @@ impl<E> HttpStream<E> {
             if let Some(result) = self.buffered.next() {
                 if matches!(&result, Err(error) if !matches!(error, Error::StreamRecordLoss { .. }))
                 {
-                    self.finish();
+                    self.fail();
                 }
                 return Some(result);
             }
             let Some(response) = self.response.as_mut() else {
-                self.finish();
+                self.fail();
                 return None;
             };
             match tokio::time::timeout(HEARTBEAT_TIMEOUT, response.chunk()).await {
                 Err(_) => {
-                    self.finish();
+                    self.fail();
                     return Some(Err(Error::Transport(
                         "OANDA stream heartbeat timed out; continuity must be recovered".into(),
                     )));
@@ -241,23 +296,23 @@ impl<E> HttpStream<E> {
                     match self.buffered.remaining() {
                         Ok(bytes) if bytes <= MAX_BACKLOG_BYTES => {}
                         Ok(_) => {
-                            self.finish();
+                            self.fail();
                             return Some(Err(Error::ResponseTooLarge));
                         }
                         Err(error) => {
-                            self.finish();
+                            self.fail();
                             return Some(Err(error));
                         }
                     }
                 }
                 Ok(Ok(None)) => {
-                    self.finish();
+                    self.fail();
                     return Some(Err(Error::Transport(
                         "OANDA stream ended; continuity must be recovered".into(),
                     )));
                 }
                 Ok(Err(error)) => {
-                    self.finish();
+                    self.fail();
                     return Some(Err(Error::Transport(error.to_string())));
                 }
             }
@@ -268,6 +323,7 @@ impl<E> HttpStream<E> {
 impl Client {
     pub(crate) async fn open_http_stream<E, Q: Validate + Serialize>(
         &self,
+        operation: Operation,
         path: &str,
         query: Option<&Q>,
         decoder: fn(&[u8]) -> Result<E>,
@@ -292,16 +348,18 @@ impl Client {
             .send()
             .await
             .map_err(|e| Error::Transport(e.to_string()))?;
-        if response.status().is_redirection() {
-            let request_id = crate::client::supplied_header(response.headers(), "RequestID");
-            return Err(crate::client::redirected(&response, request_id));
-        }
+        let recording = self.recording(operation, path, &response);
         if !response.status().is_success() {
+            let mut received = ResponseBody::new(recording);
+            let request_id = crate::client::supplied_header(response.headers(), "RequestID");
+            if response.status().is_redirection() {
+                return Err(crate::client::redirected(&response, request_id));
+            }
             let status = response.status().as_u16();
             let diagnostics =
                 Box::new(crate::ResponseDiagnostics::from_headers(response.headers()));
-            let request_id = crate::client::supplied_header(response.headers(), "RequestID");
-            let body = crate::client::read_bounded(response, self.inner.max_body)
+            let body = received
+                .read(response, self.inner.max_body)
                 .await
                 .map_err(|source| Error::ProviderUnreadable {
                     status,
@@ -313,7 +371,7 @@ impl Client {
             // reason. Report the observed status and no reason; never a message or
             // error code OANDA did not send. `Value::get` yields nothing for a
             // document that is not an object, so no shape check is needed.
-            let reason = serde_json::from_slice::<serde_json::Value>(&body).ok();
+            let reason = serde_json::from_slice::<serde_json::Value>(body).ok();
             let code = reason
                 .as_ref()
                 .and_then(|value| value.get("errorCode"))
@@ -337,6 +395,7 @@ impl Client {
                 bytes: Vec::new(),
                 start: 0,
                 decoder,
+                capture: recording.map(RecordCapture::new),
             },
             ended: false,
             lease: Some(lease),
@@ -358,7 +417,7 @@ impl Client {
             "/v3/accounts/{}/pricing/stream",
             crate::client::segment(account.as_str())
         );
-        self.open_http_stream(&path, Some(query), decode_price)
+        self.open_http_stream(Operation::StreamPricing, &path, Some(query), decode_price)
             .await
     }
 
@@ -375,8 +434,13 @@ impl Client {
             "/v3/accounts/{}/transactions/stream",
             crate::client::segment(account.as_str())
         );
-        self.open_http_stream(&path, None::<&()>, decode_transaction)
-            .await
+        self.open_http_stream(
+            Operation::StreamTransactions,
+            &path,
+            None::<&()>,
+            decode_transaction,
+        )
+        .await
     }
 }
 
@@ -425,6 +489,7 @@ mod tests {
                 bytes,
                 start: 0,
                 decoder,
+                capture: None,
             },
             ended: false,
             lease: None,
@@ -615,6 +680,93 @@ mod tests {
             ));
             assert!(complete.next().is_none());
         }
+    }
+
+    /// Every captured record as its number, completeness and text.
+    fn captured(mut payloads: crate::PayloadReceiver) -> Vec<(u64, &'static str, String)> {
+        let mut seen = Vec::new();
+        while let Some(event) = payloads.try_recv() {
+            let crate::PayloadEvent::Payload(payload) = event else {
+                panic!("the queue has room for every record");
+            };
+            let completeness = match payload.completeness() {
+                PayloadCompleteness::Complete => "complete",
+                PayloadCompleteness::TooLarge => "too large",
+                PayloadCompleteness::Interrupted => "interrupted",
+                PayloadCompleteness::Abandoned => "abandoned",
+                PayloadCompleteness::NotRead => "not read",
+            };
+            let record = payload.stream_position().expect("position").record;
+            let text = String::from_utf8(payload.into_body()).expect("fixture text");
+            seen.push((record, completeness, text));
+        }
+        seen
+    }
+
+    fn capturing(bytes: String) -> (HttpStream<TransactionStreamEvent>, crate::PayloadReceiver) {
+        let (recording, payloads) = crate::payload::tests::recording(usize::MAX);
+        let mut stream = from_buffer(bytes.into_bytes(), decode_transaction);
+        stream.buffered.capture = Some(RecordCapture::new(recording));
+        (stream, payloads)
+    }
+
+    fn arrived() -> (String, Vec<(u64, &'static str, String)>) {
+        let expected = vec![
+            (0, "complete", heartbeat(1).trim_end().to_owned()),
+            (1, "complete", "not json".to_owned()),
+            (2, "complete", heartbeat(2).trim_end().to_owned()),
+            (3, "abandoned", "{\"type\":".to_owned()),
+        ];
+        let bytes = format!("{}\r\nnot json\n{}{{\"type\":", heartbeat(1), heartbeat(2));
+        (bytes, expected)
+    }
+
+    #[tokio::test]
+    async fn dropping_a_stream_delivers_the_records_it_never_returned() {
+        let (bytes, expected) = arrived();
+        let (mut stream, payloads) = capturing(bytes);
+        stream.next_event().await.expect("event").expect("record");
+        drop(stream);
+        assert_eq!(captured(payloads), expected);
+    }
+
+    #[test]
+    fn a_closed_prefix_delivers_each_record_once_however_far_it_is_read() {
+        for read in 0..5 {
+            let (bytes, expected) = arrived();
+            let (stream, payloads) = capturing(bytes);
+            let mut prefix = stream.close();
+            for _ in 0..read {
+                prefix.next().expect("record or error").ok();
+            }
+            // Reading to the end delivers the tail without waiting for the drop.
+            let exhausted = (read == 4).then_some(prefix);
+            assert_eq!(captured(payloads), expected, "after {read} reads");
+            drop(exhausted);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_generation_delivers_records_behind_the_failure() {
+        let oversized = "x".repeat(MAX_RECORD_BYTES + 1);
+        let (mut stream, payloads) = capturing(format!("{oversized}\n{}tail", heartbeat(3)));
+        assert!(matches!(
+            stream.next_event().await,
+            Some(Err(Error::ResponseTooLarge))
+        ));
+        assert_eq!(
+            captured(payloads),
+            [
+                (0, "too large", "x".repeat(MAX_RECORD_BYTES)),
+                (1, "complete", heartbeat(3).trim_end().to_owned()),
+                (2, "interrupted", "tail".to_owned()),
+            ]
+        );
+        // The generation had already ended, so closing adds nothing and reports nothing clean.
+        assert!(matches!(
+            stream.close().next(),
+            Some(Err(Error::StreamAlreadyEnded))
+        ));
     }
 
     #[tokio::test]
@@ -904,6 +1056,7 @@ mod tests {
                 bytes: buffer,
                 start: 0,
                 decoder: decode_transaction,
+                capture: None,
             },
             ended: false,
             lease: None,

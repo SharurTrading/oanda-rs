@@ -13,7 +13,7 @@ use crate::models::{
     TrailingStopLossOrderTransaction,
 };
 use crate::validation::Validate;
-use crate::{Client, Error, Result};
+use crate::{Client, Error, Operation, Result};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
@@ -87,7 +87,7 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/trades");
-        let request = RequestParts::new(Method::GET, &path);
+        let request = RequestParts::new(Operation::ListTrades, Method::GET, &path);
         let request = match query {
             Some(query) => request.query(query)?,
             None => request,
@@ -129,7 +129,12 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/openTrades");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::ListOpenTrades,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -168,7 +173,12 @@ impl Client {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let trade_specifier_encoded = crate::client::segment(trade_specifier.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/trades/{trade_specifier_encoded}");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::TradeDetails,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -292,7 +302,7 @@ impl Client {
         let path =
             format!("/v3/accounts/{account_id_encoded}/trades/{trade_specifier_encoded}/close");
         self.execute(
-            RequestParts::new(Method::PUT, &path)
+            RequestParts::new(Operation::CloseTrade, Method::PUT, &path)
                 .body(body)?
                 .mutation(crate::client::MutationAdmission::Exit(account_id)),
         )
@@ -410,7 +420,7 @@ impl Client {
             "/v3/accounts/{account_id_encoded}/trades/{trade_specifier_encoded}/clientExtensions"
         );
         self.execute(
-            RequestParts::new(Method::PUT, &path)
+            RequestParts::new(Operation::UpdateTradeClientExtensions, Method::PUT, &path)
                 .body(body)?
                 .mutation(crate::client::MutationAdmission::Ordinary(account_id)),
         )
@@ -713,7 +723,7 @@ impl Client {
         let path =
             format!("/v3/accounts/{account_id_encoded}/trades/{trade_specifier_encoded}/orders");
         self.execute(
-            RequestParts::new(Method::PUT, &path)
+            RequestParts::new(Operation::SetTradeDependentOrders, Method::PUT, &path)
                 .body(body)?
                 .mutation(crate::client::MutationAdmission::Ordinary(account_id)),
         )

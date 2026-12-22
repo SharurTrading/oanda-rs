@@ -54,6 +54,49 @@ class RealStateIsClean(unittest.TestCase):
         self.assertEqual(check_coverage.check(*check_coverage.real_state()), [])
 
 
+class OperationNames(unittest.TestCase):
+    def setUp(self):
+        self.ledger, _, self.source, _ = check_coverage.real_state()
+
+    def errors(self, ledger=None, source=None):
+        return check_coverage.check_operation_names(ledger or self.ledger, source or self.source)
+
+    def test_the_checked_in_names_match_the_ledger(self):
+        self.assertEqual(self.errors(), [])
+
+    def test_a_new_ledger_operation_must_be_named(self):
+        grown = {'operations': [*self.ledger['operations'], operation()]}
+        self.assertEqual(self.errors(ledger=grown), ['operation missing from Operation: list_widgets'])
+
+    def test_a_name_outside_the_ledger_fails(self):
+        shrunk = {'operations': [op for op in self.ledger['operations']
+                                 if op['public_method'] != 'close_trade']}
+        self.assertEqual(self.errors(ledger=shrunk),
+                         ['Operation names no ledger operation: close_trade'])
+
+    def test_a_method_sending_under_another_operation_fails(self):
+        source = self.source.replace('Operation::CloseTrade,', 'Operation::CancelOrder,')
+        self.assertEqual(self.errors(source=source), [
+            "method sends its request under another operation: close_trade: ['CancelOrder']"])
+
+    def test_an_extra_row_fails_however_it_is_written(self):
+        for row in ('Extra => "extra_call",', 'Extra => "extra_call", // later',
+                    'Extra=>"extra_call",'):
+            with self.subTest(row=row):
+                source = self.source.replace('operations! {\n', f'operations! {{\n    {row}\n')
+                self.assertIn('Operation names no ledger operation: extra_call',
+                              self.errors(source=source))
+
+    def test_a_commented_out_row_does_not_count(self):
+        source = self.source.replace('    CloseTrade => ', '    // CloseTrade => ')
+        self.assertEqual(self.errors(source=source),
+                         ['operation missing from Operation: close_trade'])
+
+    def test_a_missing_enum_fails(self):
+        source = self.source.replace('operations! {', 'other! {')
+        self.assertEqual(len(self.errors(source=source)), len(self.ledger['operations']) + 1)
+
+
 class DefinitionImplementation(unittest.TestCase):
     def test_string_alias_in_any_spelling_is_not_an_implemented_definition(self):
         for target in ('String', 'std::string::String', "&'static str",

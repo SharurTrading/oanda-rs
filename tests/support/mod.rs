@@ -25,6 +25,7 @@ mod clock;
 mod loopback;
 mod server;
 mod stream;
+mod thread;
 
 pub use client::{fixture_client, fixture_client_with};
 pub use clock::keep_clock_frozen;
@@ -33,3 +34,4 @@ pub use loopback::{
 };
 pub use server::{http, keepalive_server, read_request, server, servers};
 pub use stream::{HeldStream, held_stream};
+pub use thread::unblocked;

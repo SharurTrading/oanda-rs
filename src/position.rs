@@ -7,7 +7,7 @@ use crate::models::{
     OrderFillTransaction, Position,
 };
 use crate::validation::Validate;
-use crate::{Client, Error, Result};
+use crate::{Client, Error, Operation, Result};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
@@ -44,7 +44,12 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/positions");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::ListPositions,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -81,7 +86,12 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/openPositions");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::ListOpenPositions,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -120,7 +130,12 @@ impl Client {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let instrument_encoded = crate::client::segment(instrument.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/positions/{instrument_encoded}");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::PositionDetails,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -301,7 +316,7 @@ impl Client {
         let path =
             format!("/v3/accounts/{account_id_encoded}/positions/{instrument_encoded}/close");
         self.execute(
-            RequestParts::new(Method::PUT, &path)
+            RequestParts::new(Operation::ClosePosition, Method::PUT, &path)
                 .body(body)?
                 .mutation(crate::client::MutationAdmission::Exit(account_id)),
         )

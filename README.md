@@ -234,11 +234,67 @@ environment variables set, run `cargo run --example practice_account`. Select
   records yield `StreamRecordLoss` and leave later records available; size errors end
   the iterator. The iterator reads no further network data and
   does not establish a complete venue sequence. Dropping a stream still discards its
-  undelivered buffer; use `close` when that prefix must be consumed.
+  undelivered buffer; use `close` when that prefix must be consumed. A captured stream still
+  delivers that buffer's exact bytes to its [payload receiver](#recording-exact-payloads).
 - OANDA's [pricing stream](https://developer.oanda.com/rest-live-v20/pricing-ep/) is sampled at most
   four prices per second per instrument. It does not carry every price update.
 
 Read [SECURITY.md](https://github.com/SharurTrading/oanda-rs/blob/main/SECURITY.md) before handling credentials or mutations.
+
+## Recording exact payloads
+
+Decoding drops fields this crate does not model yet. To keep what OANDA actually sent, derive a
+capturing handle and drain its receiver:
+
+```rust,no_run
+use oanda_client::{AccountID, Client, PayloadEvent};
+
+async fn record(client: &Client, account: &AccountID) -> Result<(), Box<dyn std::error::Error>> {
+    let (recorded, mut payloads) = client.with_payload_capture(16 * 1024 * 1024)?;
+    let result = recorded.account_summary(account).await;
+    // The payload is already queued here, whether the call succeeded or failed.
+    while let Some(event) = payloads.try_recv() {
+        match event {
+            PayloadEvent::Payload(payload) => {
+                let _exact: &[u8] = payload.body(); // Contains account data.
+            }
+            PayloadEvent::Lost(loss) => eprintln!("{} payloads did not fit", loss.payloads),
+            _ => {}
+        }
+    }
+    result?;
+    Ok(())
+}
+```
+
+The [`Client::with_payload_capture` documentation](https://docs.rs/oanda-client/latest/oanda_client/struct.Client.html#method.with_payload_capture)
+has an example that runs offline and the full contract. In short:
+
+- It covers every REST response, refused stream open and stream record, including heartbeats,
+  rejections and anything that cannot be decoded. Bytes are as sent after HTTP transfer decoding;
+  a stream record excludes its line ending. This crate enables no compression, but if another crate
+  in the build enables a `reqwest` compression feature, the bytes are the decompressed body.
+- Each payload names its operation, request path without the query, HTTP status, `RequestID` and,
+  for a record, its stream generation and number. `PayloadCompleteness` marks a body that was too
+  large, cut short or abandoned. The bodies of 3xx and 429 answers are not read, so they are
+  `NotRead`.
+- The handle shares fences, admission and connections with the client it came from. Derive one per
+  call or stream to match payloads to results.
+- The queue is bounded by `max_bytes`. A slow, failed or dropped consumer never makes a call wait for
+  room or changes its result; payloads that do not fit are dropped and reported in place as
+  `PayloadEvent::Lost`.
+- Queueing a payload wakes a task waiting in `recv`, so that task's waker runs inside the call and
+  must neither block nor panic. Tokio's wakers only schedule the task.
+- Act on the call's result, not on its payload, which can be received just before an uncertain
+  mutation fences its account.
+- Captured records can run past the last typed event: when a stream is dropped, closed or fails,
+  records this client had already read but never returned are still delivered, so a captured record
+  was not necessarily acted on. Bytes still in the HTTP layer or the socket are neither delivered
+  nor reported as lost, so a capture does not prove continuity up to the cut.
+
+> [!WARNING]
+> Payload bodies and paths contain account identifiers, balances, orders and trades. `Debug` hides
+> them and nothing is logged or written to disk, but whatever you store is sensitive.
 
 ## Optional exit reserve
 
@@ -379,6 +435,7 @@ The deterministic tests exercise these SDK behaviors without credentials:
 | Exit reserve and runtime changes | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs) and client unit tests: shared-clone admission, cancel/trade-close/position-close capacity, runtime replacement and release, spent capacity and provider cooldown |
 | Cross-client transport admission | [Admission scope tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/admission_scope.rs) and admission unit tests: different credentials share stream leases, connector pacing and cooldown; established socket reuse, cancellation and independent owners |
 | Redirects and response diagnostics | [Redirect tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/redirects.rs): REST reads, mutations and stream opens answered with 3xx return `Error::Redirected` with a reduced target and request ID, never contact the target, and leave the account unfenced; rejections, refused stream opens (including unreadable refusal bodies), 429s and ambiguous mutations keep `Server`, `CF-RAY` and `cf-mitigated`, absence included, and an ambiguous mutation keeps its status and its fence |
+| Exact payload capture | [Payload capture tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/payload_capture.rs) and payload and stream unit tests: exact bytes for successes, rejections, undecodable replies and stream records, marked partial and unread bodies, loss reported in place, and the same results, errors, fences and requests with capture off, on, full and with its receiver dropped |
 | Mutation uncertainty and rejection evidence | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs): single-attempt exits, account fences after ambiguous replies or timeouts, and supplied versus absent or undecodable provider evidence |
 
 These local checks do not extend the dated Practice results to all operations, runtime reserve

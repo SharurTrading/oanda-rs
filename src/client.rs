@@ -5,11 +5,13 @@
 
 use crate::validation::Validate;
 use crate::{
-    AccountID, Admission, ClientRequestID, Environment, Error, GenericRejection, OperationError,
-    RedirectTarget, RequestID, ResponseDiagnostics, Result, Supplied,
-    admission::REQUESTS_PER_SECOND, models::AcceptDatetimeFormat,
+    AccountID, Admission, ClientRequestID, Environment, Error, GenericRejection, Operation,
+    OperationError, PayloadReceiver, RedirectTarget, RequestID, ResponseDiagnostics, Result,
+    Supplied,
+    admission::REQUESTS_PER_SECOND,
+    models::AcceptDatetimeFormat,
+    payload::{PayloadSink, Recording, ResponseBody},
 };
-use futures_util::StreamExt;
 use jiff::{Timestamp, fmt::rfc2822::DateTimeParser};
 use reqwest::{Method, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
@@ -48,6 +50,8 @@ pub struct ApiResponse<T> {
 #[derive(Clone)]
 pub struct Client {
     pub(crate) inner: Arc<Inner>,
+    /// Where this handle's response bodies go, when it was made to capture them.
+    capture: Option<Arc<PayloadSink>>,
 }
 
 impl fmt::Debug for Client {
@@ -89,6 +93,7 @@ impl<'a> MutationAdmission<'a> {
 
 /// A prepared request with named admission and evidence parameters.
 pub(crate) struct RequestParts<'a> {
+    operation: Operation,
     method: Method,
     path: &'a str,
     query: Option<Value>,
@@ -98,8 +103,9 @@ pub(crate) struct RequestParts<'a> {
 }
 
 impl<'a> RequestParts<'a> {
-    pub(crate) fn new(method: Method, path: &'a str) -> Self {
+    pub(crate) fn new(operation: Operation, method: Method, path: &'a str) -> Self {
         Self {
+            operation,
             method,
             path,
             query: None,
@@ -187,6 +193,121 @@ impl Client {
         }
     }
 
+    /// Derive a client handle that also delivers the exact bytes OANDA sends.
+    ///
+    /// Every response to a call made through the returned handle or its clones, and every
+    /// record of a stream opened through them, arrives at the [`PayloadReceiver`] as a
+    /// [`Payload`](crate::Payload): successes, rejections, bodies and records that cannot be
+    /// decoded, refused stream opens, and heartbeats. A transaction stream's heartbeat carries
+    /// the last transaction ID; a pricing stream's carries only its type and time. A request
+    /// that got no response has no payload.
+    ///
+    /// The handle shares everything else with this client: connections, admission, account
+    /// fences and the one-mutation-at-a-time rule. This client itself is unchanged, and calls
+    /// made through it are not captured. Calling this on a capturing handle returns one that
+    /// reports only to the new receiver.
+    ///
+    /// # Matching payloads to results
+    ///
+    /// A call's payload is queued before the call returns, and a record's before
+    /// [`HttpStream::next_event`](crate::HttpStream::next_event) returns it. Derive one handle
+    /// per call, or per stream, to match them without relying on order: the queue then holds
+    /// only that call's payload. This costs no connection.
+    ///
+    /// Act on the call's result, not on its payload. The payload of an uncertain mutation can
+    /// be received just before the account is fenced, so calling
+    /// [`acknowledge_reconciliation`](Self::acknowledge_reconciliation) on seeing the payload
+    /// can do nothing: the fence is set afterwards and stays.
+    ///
+    /// Captured records can run past the last typed event. When a stream is dropped, closed or
+    /// fails, records this client had already read but never returned are still delivered, in
+    /// order, so a captured record was not necessarily acted on. Bytes still in the HTTP layer
+    /// or the socket at that moment are neither delivered nor reported as lost. A capture
+    /// therefore does not prove continuity up to the point where a stream was cut.
+    ///
+    /// # Bounds and loss
+    ///
+    /// Capture never waits for room, and never fails or reorders a call. Queueing a payload
+    /// does wake a task waiting in [`PayloadReceiver::recv`], so that task's waker runs inside
+    /// the call and must neither block nor panic. Tokio's wakers only schedule the task.
+    ///
+    /// The queue holds up to `max_bytes`, counting each payload's body, path and request ID
+    /// plus a fixed 512 bytes that covers the queue's own bookkeeping. A payload
+    /// that does not fit is dropped, nothing already queued is evicted, and
+    /// [`PayloadEvent::Lost`](crate::PayloadEvent::Lost) reports the loss at the place it
+    /// happened. A payload larger than `max_bytes` is always lost, so allow for
+    /// [`ClientBuilder::max_response_bytes`] (8 MiB by default). Capture busy price streams
+    /// through their own handle, so that prices cannot crowd out a mutation's reply.
+    ///
+    /// The worst case held in memory is `max_bytes` and one loss marker, plus what is still
+    /// arriving: for each call in progress, a body up to the response limit, and for each open
+    /// stream, its existing backlog of up to 16 MiB. Those buffers exist without capture and can briefly take about
+    /// twice their content while they grow. Capture adds one more copy at a time while it
+    /// queues: a body when its spare capacity is trimmed, or a stream record of up to 1 MiB.
+    ///
+    /// Dropping, or failing, a captured stream queues its unreturned backlog in one step on
+    /// the current thread. Expect up to a few tens of milliseconds for a typical backlog, and
+    /// longer for a very large one made of tiny records.
+    ///
+    /// # Privacy
+    ///
+    /// Bodies and paths contain account identifiers, balances, orders and trades. The bearer
+    /// token, request headers, request bodies and response headers other than `RequestID` are
+    /// never included. Nothing is written to disk or to a log.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidInput`] when `max_bytes` is zero.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use oanda_client::{Client, Environment, PayloadCompleteness, PayloadEvent};
+    /// # use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// # let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    /// # let url: url::Url = format!("http://{}/", listener.local_addr()?).parse()?;
+    /// # let server = tokio::spawn(async move {
+    /// #     let (mut socket, _) = listener.accept().await?;
+    /// #     let mut request = Vec::new();
+    /// #     while !request.ends_with(b"\r\n\r\n") {
+    /// #         request.push(socket.read_u8().await?);
+    /// #     }
+    /// #     let body = r#"{"accounts":[],"newField":1.50}"#;
+    /// #     let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+    /// #     socket.write_all(format!("{head}{body}").as_bytes()).await
+    /// # });
+    /// # let client = Client::builder(Environment::Practice, "token")
+    /// #     .endpoints(url.clone(), url)
+    /// #     .build()?;
+    /// let (recorded, mut payloads) = client.with_payload_capture(16 * 1024 * 1024)?;
+    /// let accounts = recorded.list_accounts().await?;
+    /// assert_eq!(accounts.body.accounts.map(|list| list.len()), Some(0));
+    ///
+    /// match payloads.try_recv() {
+    ///     Some(PayloadEvent::Payload(payload)) => {
+    ///         assert_eq!(payload.operation().as_str(), "list_accounts");
+    ///         assert_eq!(payload.completeness(), PayloadCompleteness::Complete);
+    ///         // `newField` is not modelled, and `1.50` keeps its spelling.
+    ///         assert_eq!(payload.body(), br#"{"accounts":[],"newField":1.50}"#);
+    ///     }
+    ///     other => panic!("expected the reply: {other:?}"),
+    /// }
+    /// # server.await??;
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn with_payload_capture(&self, max_bytes: usize) -> Result<(Client, PayloadReceiver)> {
+        let (sink, receiver) = PayloadSink::channel(max_bytes)?;
+        let client = Self {
+            inner: Arc::clone(&self.inner),
+            capture: Some(sink),
+        };
+        Ok((client, receiver))
+    }
+
     /// Allow mutations after the caller has reconciled this account against OANDA state.
     ///
     /// This is an acknowledgement by the caller, not a state query performed by the client.
@@ -255,6 +376,9 @@ impl Client {
                 })?;
         let status = response.status();
         let request_id = supplied_header(response.headers(), "RequestID");
+        // From here every way out of this call, cancellation included, delivers the body.
+        let mut received =
+            ResponseBody::new(self.recording(parts.operation, parts.path, &response));
         if status.is_redirection() {
             // The redirect is never followed, so the request was not executed at its URL.
             if let Some(ref mut guard) = guard {
@@ -284,7 +408,8 @@ impl Client {
         if definitive_rejection && let Some(ref mut guard) = guard {
             guard.disarm();
         }
-        let bytes = read_bounded(response, self.inner.max_body)
+        let bytes = received
+            .read(response, self.inner.max_body)
             .await
             .map_err(|error| {
                 if definitive_rejection {
@@ -305,7 +430,7 @@ impl Client {
                 }
             })?;
         if status.is_success() {
-            let value = serde_json::from_slice(&bytes).map_err(|e| match mutation_account {
+            let value = serde_json::from_slice(bytes).map_err(|e| match mutation_account {
                 Some(account) => Error::AmbiguousMutation {
                     account: account.clone(),
                     status: Some(status.as_u16()),
@@ -341,7 +466,7 @@ impl Client {
         let body: Supplied<R> = if bytes.iter().all(u8::is_ascii_whitespace) {
             Supplied::Absent
         } else {
-            match serde_json::from_slice::<R>(&bytes) {
+            match serde_json::from_slice::<R>(bytes) {
                 Ok(value) => Supplied::Decoded(value),
                 Err(_) => Supplied::Undecoded,
             }
@@ -351,7 +476,7 @@ impl Client {
         // exactly how `open_http_stream` reads a refused stream's reason. A
         // body this client cannot read as JSON yields no reason, and `body`
         // above is what tells the caller one arrived regardless.
-        let reason = ProviderError::read(&bytes);
+        let reason = ProviderError::read(bytes);
         if let Some(ref mut guard) = guard {
             guard.disarm();
         }
@@ -393,7 +518,27 @@ impl Client {
         } else {
             next_page.path().to_owned()
         };
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(Operation::FetchPage, Method::GET, &path))
+            .await
+    }
+
+    /// The capture of one response, when this handle has one.
+    pub(crate) fn recording(
+        &self,
+        operation: Operation,
+        path: &str,
+        response: &reqwest::Response,
+    ) -> Option<Recording> {
+        self.capture.as_ref().map(|sink| {
+            let request_id = supplied_header(response.headers(), "RequestID");
+            Recording::new(
+                sink,
+                operation,
+                path,
+                response.status().as_u16(),
+                request_id,
+            )
+        })
     }
 
     pub(crate) async fn admit(&self, mutation: bool, exit: bool) -> Result<()> {
@@ -605,6 +750,7 @@ impl ClientBuilder {
                 fenced: Mutex::new(HashSet::new()),
                 in_flight: Mutex::new(HashSet::new()),
             }),
+            capture: None,
         })
     }
 }
@@ -728,19 +874,6 @@ pub(crate) fn segment(value: &str) -> String {
         .remove(b'.')
         .remove(b'~');
     percent_encoding::utf8_percent_encode(value, PATH_SEGMENT).to_string()
-}
-
-pub(crate) async fn read_bounded(response: reqwest::Response, max: usize) -> Result<Vec<u8>> {
-    let mut stream = response.bytes_stream();
-    let mut bytes = Vec::new();
-    while let Some(next) = stream.next().await {
-        let chunk = next.map_err(|e| Error::Transport(e.to_string()))?;
-        if bytes.len().saturating_add(chunk.len()) > max {
-            return Err(Error::ResponseTooLarge);
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    Ok(bytes)
 }
 
 #[derive(serde::Deserialize)]

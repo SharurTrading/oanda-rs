@@ -210,6 +210,32 @@ def check(ledger, spec_bytes, source, tests_text):
     return errors
 
 
+def check_operation_names(ledger, source):
+    """Return the errors in how `Operation` names the ledger's operations.
+
+    The enum must hold exactly the ledger's public methods and the pagination
+    helper, and each method must send its request under its own name.
+    """
+    errors = []
+    block = re.search(r'^operations! \{\n(.*?)^\}', source, re.S | re.M)
+    text = re.sub(r'//.*', '', block.group(1)) if block else ''
+    rows = re.findall(r'(\w+)\s*=>\s*"(\w+)"', text)
+    names = [name for _, name in rows]
+    methods = {op['public_method'] for op in ledger['operations']} | {'fetch_page'}
+    for name in sorted(methods - set(names)):
+        errors.append(f'operation missing from Operation: {name}')
+    for name in sorted(set(names) - methods):
+        errors.append(f'Operation names no ledger operation: {name}')
+    if len(names) != len(set(names)):
+        errors.append('Operation repeats a name')
+    for variant, name in rows:
+        body = re.search(r'^    pub async fn ' + re.escape(name) + r'\b.*?^    \}$', source, re.S | re.M)
+        sent = re.findall(r'\bOperation::(\w+)', body.group(0)) if body else []
+        if sent != [variant]:
+            errors.append(f'method sends its request under another operation: {name}: {sent}')
+    return errors
+
+
 def real_state():
     """The checked-in ledger, spec, source, and tests, for a clean-run proof."""
     ledger = json.loads((root / 'docs' / 'coverage.json').read_text())
@@ -221,7 +247,7 @@ def real_state():
 
 def main():
     ledger, spec_bytes, source, tests = real_state()
-    errors = check(ledger, spec_bytes, source, tests)
+    errors = check(ledger, spec_bytes, source, tests) + check_operation_names(ledger, source)
     print('Operations:', ', '.join(f'{s}={sum(o["status"] == s for o in ledger["operations"])}' for s in ('inventoried','implemented','tested','blocked')))
     print('Definitions:', ', '.join(f'{s}={sum(d["status"] == s for d in ledger["definitions"])}' for s in ('inventoried','implemented','tested','blocked')))
     for error in errors: print('ERROR:', error, file=sys.stderr)

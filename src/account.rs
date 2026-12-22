@@ -7,7 +7,7 @@ use crate::models::{
     ClientConfigureRejectTransaction, ClientConfigureTransaction, Instrument,
 };
 use crate::validation::Validate;
-use crate::{Client, Error, Result};
+use crate::{Client, Error, Operation, Result};
 use reqwest::Method;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,12 @@ impl Client {
         crate::OperationError<crate::GenericRejection>,
     > {
         let path = "/v3/accounts".to_owned();
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::ListAccounts,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -73,7 +78,12 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::AccountDetails,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -110,7 +120,12 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/summary");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::AccountSummary,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -176,7 +191,7 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/instruments");
-        let request = RequestParts::new(Method::GET, &path);
+        let request = RequestParts::new(Operation::AccountInstruments, Method::GET, &path);
         let request = match query {
             Some(query) => request.query(query)?,
             None => request,
@@ -285,7 +300,7 @@ impl Client {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/configuration");
         self.execute(
-            RequestParts::new(Method::PATCH, &path)
+            RequestParts::new(Operation::ConfigureAccount, Method::PATCH, &path)
                 .body(body)?
                 .mutation(crate::client::MutationAdmission::Ordinary(account_id)),
         )
@@ -353,7 +368,7 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/changes");
-        let request = RequestParts::new(Method::GET, &path);
+        let request = RequestParts::new(Operation::AccountChanges, Method::GET, &path);
         let request = match query {
             Some(query) => request.query(query)?,
             None => request,

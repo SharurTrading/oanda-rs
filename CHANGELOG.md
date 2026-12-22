@@ -10,6 +10,17 @@ first public release.
 
 ## [Unreleased]
 
+- Add `Client::with_payload_capture(max_bytes)`, which derives a client handle and a
+  `PayloadReceiver` that delivers the exact bytes of every REST response and stream record,
+  including rejections, heartbeats and anything that cannot be decoded, so fields this crate
+  does not model and the spelling of numbers are preserved. Each `Payload` names its
+  `Operation`, request path, HTTP status, `RequestID` and `StreamPosition`, and
+  `PayloadCompleteness` marks bodies that were too large, cut short, abandoned or, for 3xx
+  and 429 answers, not read. The handle shares admission, fences and connections with the
+  client it came from. The queue is bounded and a call never waits for room in it; payloads that
+  do not fit are reported in place as `PayloadEvent::Lost`. Bytes this client had not read when a
+  stream was cut are neither delivered nor reported. Capture is off unless a handle asks for it,
+  and existing results, errors and requests are unchanged. Bodies contain account data.
 - Refuse malformed decimal text that was previously read as a number: digit-separating
   underscores (`"1_2"` decoded as 12) and a doubly signed exponent (`"1e-+2"` decoded as
   0.01). Prices, units, balances and closeout quantities accept only an optional sign,

@@ -10,8 +10,8 @@
     reason = "test setup and assertions fail immediately with fixture context"
 )]
 use oanda_client::{
-    AccountID, Client, InstrumentName, OperationError, OrderSpecifier, Supplied, TradeSpecifier,
-    TransactionID,
+    AccountID, Client, InstrumentName, OperationError, OrderSpecifier, PayloadEvent, Supplied,
+    TradeSpecifier, TransactionID,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -27,14 +27,24 @@ fn fixture<T: DeserializeOwned>(value: Value) -> T {
     clippy::too_many_lines,
     reason = "wire assertions share the request and typed operation result"
 )]
-async fn check<T, E, F, Fut>(method: &str, path: &str, expected_body: Option<Value>, call: F)
-where
+async fn check<T, E, F, Fut>(
+    operation: &str,
+    method: &str,
+    path: &str,
+    expected_body: Option<Value>,
+    call: F,
+) where
     T: DeserializeOwned + Debug,
     E: Debug,
     F: Fn(Client) -> Fut,
     Fut: Future<Output = Result<oanda_client::ApiResponse<T>, OperationError<E>>>,
 {
-    for (success, missing_message) in [(false, false), (true, false), (false, true)] {
+    for (success, missing_message, captured) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, false, true),
+    ] {
         // Every one of the nine mutation-specific rejection schemas requires
         // errorMessage. A malformed supplied body must remain distinct from absence.
         if missing_message && method == "GET" {
@@ -55,7 +65,21 @@ where
         let status = if success { "200 OK" } else { "400 Bad Request" };
         let (url, server) = server(http(status, "application/json", body)).await;
         let client = fixture_client(url);
+        let (client, mut payloads) = if captured {
+            let (client, payloads) = client.with_payload_capture(1 << 20).expect("capture");
+            (client, Some(payloads))
+        } else {
+            (client, None)
+        };
         let result = call(client).await;
+        if let Some(payloads) = &mut payloads {
+            let Some(PayloadEvent::Payload(payload)) = payloads.try_recv() else {
+                panic!("{method} {path} delivered no payload");
+            };
+            assert_eq!(payload.operation().as_str(), operation);
+            assert_eq!(payload.path(), path);
+            assert_eq!(payload.body(), body.as_bytes());
+        }
         if success {
             assert!(result.is_ok(), "{method} {path}: {result:?}");
         } else if missing_message {
@@ -150,12 +174,17 @@ where
 #[tokio::test]
 async fn all_documented_rest_operations_have_wire_fixtures() {
     // list_accounts
-    check("GET", "/v3/accounts", None, |client| async move {
-        client.list_accounts().await
-    })
+    check(
+        "list_accounts",
+        "GET",
+        "/v3/accounts",
+        None,
+        |client| async move { client.list_accounts().await },
+    )
     .await;
     // account_details
     check(
+        "account_details",
         "GET",
         "/v3/accounts/101-001-1-001",
         None,
@@ -164,6 +193,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // account_summary
     check(
+        "account_summary",
         "GET",
         "/v3/accounts/101-001-1-001/summary",
         None,
@@ -172,6 +202,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // account_instruments
     check(
+        "account_instruments",
         "GET",
         "/v3/accounts/101-001-1-001/instruments",
         None,
@@ -186,6 +217,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // configure_account
     check(
+        "configure_account",
         "PATCH",
         "/v3/accounts/101-001-1-001/configuration",
         Some(json!({"alias":"fixture"})),
@@ -198,6 +230,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // account_changes
     check(
+        "account_changes",
         "GET",
         "/v3/accounts/101-001-1-001/changes",
         None,
@@ -209,12 +242,13 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     )
     .await;
     // create_order
-    check("POST", "/v3/accounts/101-001-1-001/orders", Some(json!({"order":{"type":"MARKET","instrument":"EUR_USD","units":"1","timeInForce":"FOK","positionFill":"DEFAULT"}})), |client| async move {
+    check("create_order", "POST", "/v3/accounts/101-001-1-001/orders", Some(json!({"order":{"type":"MARKET","instrument":"EUR_USD","units":"1","timeInForce":"FOK","positionFill":"DEFAULT"}})), |client| async move {
         let body: oanda_client::order::CreateOrderBody = fixture(json!({"order":{"type":"MARKET","instrument":"EUR_USD","units":"1","timeInForce":"FOK","positionFill":"DEFAULT"}}));
         client.create_order(&account_id(), &body).await
     }).await;
     // list_orders
     check(
+        "list_orders",
         "GET",
         "/v3/accounts/101-001-1-001/orders",
         None,
@@ -226,6 +260,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // list_pending_orders
     check(
+        "list_pending_orders",
         "GET",
         "/v3/accounts/101-001-1-001/pendingOrders",
         None,
@@ -234,6 +269,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // order_details
     check(
+        "order_details",
         "GET",
         "/v3/accounts/101-001-1-001/orders/10",
         None,
@@ -245,12 +281,13 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     )
     .await;
     // replace_order
-    check("PUT", "/v3/accounts/101-001-1-001/orders/10", Some(json!({"order":{"type":"MARKET","instrument":"EUR_USD","units":"1","timeInForce":"FOK","positionFill":"DEFAULT"}})), |client| async move {
+    check("replace_order", "PUT", "/v3/accounts/101-001-1-001/orders/10", Some(json!({"order":{"type":"MARKET","instrument":"EUR_USD","units":"1","timeInForce":"FOK","positionFill":"DEFAULT"}})), |client| async move {
         let body: oanda_client::order::ReplaceOrderBody = fixture(json!({"order":{"type":"MARKET","instrument":"EUR_USD","units":"1","timeInForce":"FOK","positionFill":"DEFAULT"}}));
         client.replace_order(&account_id(), &order_specifier(), &body, None).await
     }).await;
     // cancel_order
     check(
+        "cancel_order",
         "PUT",
         "/v3/accounts/101-001-1-001/orders/10/cancel",
         None,
@@ -263,6 +300,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // update_order_client_extensions
     check(
+        "update_order_client_extensions",
         "PUT",
         "/v3/accounts/101-001-1-001/orders/10/clientExtensions",
         Some(json!({"clientExtensions":{"id":"fixture"}})),
@@ -277,6 +315,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // list_trades
     check(
+        "list_trades",
         "GET",
         "/v3/accounts/101-001-1-001/trades",
         None,
@@ -288,6 +327,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // list_open_trades
     check(
+        "list_open_trades",
         "GET",
         "/v3/accounts/101-001-1-001/openTrades",
         None,
@@ -296,6 +336,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // trade_details
     check(
+        "trade_details",
         "GET",
         "/v3/accounts/101-001-1-001/trades/20",
         None,
@@ -308,6 +349,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // close_trade
     check(
+        "close_trade",
         "PUT",
         "/v3/accounts/101-001-1-001/trades/20/close",
         Some(json!({"units":"ALL"})),
@@ -321,6 +363,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // update_trade_client_extensions
     check(
+        "update_trade_client_extensions",
         "PUT",
         "/v3/accounts/101-001-1-001/trades/20/clientExtensions",
         Some(json!({"clientExtensions":{"id":"fixture"}})),
@@ -335,6 +378,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // set_trade_dependent_orders
     check(
+        "set_trade_dependent_orders",
         "PUT",
         "/v3/accounts/101-001-1-001/trades/20/orders",
         Some(json!({"takeProfit":null})),
@@ -349,6 +393,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // list_positions
     check(
+        "list_positions",
         "GET",
         "/v3/accounts/101-001-1-001/positions",
         None,
@@ -357,6 +402,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // list_open_positions
     check(
+        "list_open_positions",
         "GET",
         "/v3/accounts/101-001-1-001/openPositions",
         None,
@@ -365,6 +411,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // position_details
     check(
+        "position_details",
         "GET",
         "/v3/accounts/101-001-1-001/positions/EUR_USD",
         None,
@@ -373,6 +420,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // close_position
     check(
+        "close_position",
         "PUT",
         "/v3/accounts/101-001-1-001/positions/EUR_USD/close",
         Some(json!({"longUnits":"ALL"})),
@@ -387,6 +435,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // list_transactions
     check(
+        "list_transactions",
         "GET",
         "/v3/accounts/101-001-1-001/transactions",
         None,
@@ -399,6 +448,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // transaction_details
     check(
+        "transaction_details",
         "GET",
         "/v3/accounts/101-001-1-001/transactions/30",
         None,
@@ -411,6 +461,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // transactions_by_id_range
     check(
+        "transactions_by_id_range",
         "GET",
         "/v3/accounts/101-001-1-001/transactions/idrange",
         None,
@@ -423,6 +474,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // transactions_since_id
     check(
+        "transactions_since_id",
         "GET",
         "/v3/accounts/101-001-1-001/transactions/sinceid",
         None,
@@ -435,6 +487,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // latest_candles
     check(
+        "latest_candles",
         "GET",
         "/v3/accounts/101-001-1-001/candles/latest",
         None,
@@ -447,6 +500,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // pricing
     check(
+        "pricing",
         "GET",
         "/v3/accounts/101-001-1-001/pricing",
         None,
@@ -459,6 +513,7 @@ async fn all_documented_rest_operations_have_wire_fixtures() {
     .await;
     // instrument_candles
     check(
+        "instrument_candles",
         "GET",
         "/v3/accounts/101-001-1-001/instruments/EUR_USD/candles",
         None,

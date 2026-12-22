@@ -3,10 +3,10 @@
 
 //! Decodes the order fields OANDA sends without defining them, and keeps them out of requests.
 //!
-//! The rows are synthetic, in the shape of recorded Practice order reads and transactions. Stop
-//! and market-if-touched orders, their transactions and the three entry rejects are from
-//! 2026-10-12 on one hedging account; limit orders, exits and the closed trade on a cancelled
-//! exit are from 2026-12-22 on a netting and a hedging account.
+//! The rows are synthetic, in the shape of recorded Practice order reads and transactions.
+//! Market-if-touched orders, their transactions and the three entry rejects are from 2026-10-12 on
+//! one hedging account; exits and the closed trade on a cancelled exit are from 2026-12-22 on a
+//! netting and a hedging account; limit and stop orders are from both.
 // Assertions and fixture setup intentionally fail fast in tests; production paths return errors.
 #![allow(
     clippy::expect_used,
@@ -18,6 +18,7 @@
 use oanda_client::models::{
     Order, OrderCancelTransaction, OrderPartialFill, OrderTriggerMode, StopLossOrder, Transaction,
 };
+use oanda_client::order::CreateOrderBody;
 use oanda_client::trade::SetTradeDependentOrdersBody;
 use oanda_client::{
     AccountID, Error, OperationError, Patch, TradeID, TradeSpecifier, TransactionID,
@@ -198,4 +199,55 @@ async fn trailing_stop_details_that_state_a_trigger_mode_are_refused_before_send
         ..UNCHANGED
     })
     .await;
+}
+
+#[tokio::test]
+async fn an_entry_whose_exit_on_fill_states_a_trigger_mode_is_refused_before_sending() {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("loopback bind");
+    let address = listener.local_addr().expect("address");
+    let client = fixture_client(format!("http://{address}/").parse().expect("URL"));
+    let account = AccountID::new("101-001-1234567-001").expect("account");
+    for (kind, price, duration) in [
+        ("MARKET", None, "FOK"),
+        ("LIMIT", Some("1.2"), "GTC"),
+        ("STOP", Some("1.2"), "GTC"),
+        ("MARKET_IF_TOUCHED", Some("1.2"), "GTC"),
+    ] {
+        for (exit, details) in [
+            (
+                "stopLossOnFill",
+                json!({"price": "1.1", "triggerMode": "TOP_OF_BOOK"}),
+            ),
+            (
+                "trailingStopLossOnFill",
+                json!({"distance": "0.01", "triggerMode": "TOP_OF_BOOK"}),
+            ),
+        ] {
+            let mut order = json!({
+                "type": kind,
+                "instrument": "EUR_USD",
+                "units": "1",
+                "timeInForce": duration,
+                "positionFill": "DEFAULT",
+            });
+            if let Some(price) = price {
+                order["price"] = json!(price);
+                order["triggerCondition"] = json!("DEFAULT");
+            }
+            order[exit] = details;
+            let body: CreateOrderBody =
+                serde_json::from_value(json!({ "order": order })).expect("body");
+            let sent = client.create_order(&account, &body).await;
+            let Err(OperationError::Client(Error::InvalidInput(reason))) = sent else {
+                panic!("{kind} with {exit} was not refused: {sent:?}");
+            };
+            assert!(reason.contains("clear trigger_mode"), "{reason}");
+        }
+    }
+    assert!(
+        futures_util::poll!(Box::pin(listener.accept())).is_pending(),
+        "a refused request was sent"
+    );
 }

@@ -1074,8 +1074,8 @@ pub struct StopOrderTransaction {
     /// The `triggerMode` OANDA states.
     ///
     /// OANDA documents neither this field nor its values. Observed on this transaction in Practice
-    /// recordings of 2026-10-12 on one hedging account, always as `TOP_OF_BOOK`. `None` when OANDA does
-    /// not send it.
+    /// recordings of 2026-10-12 and 2026-12-22, on a netting and a hedging account, always as
+    /// `TOP_OF_BOOK`. `None` when OANDA does not send it.
     #[serde(
         rename = "triggerMode",
         default,
@@ -1085,8 +1085,8 @@ pub struct StopOrderTransaction {
     /// The `partialFill` OANDA states.
     ///
     /// OANDA's order endpoint page shows this field in example replies but never defines it. Observed
-    /// on this transaction in Practice recordings of 2026-10-12 on one hedging account, always as
-    /// `DEFAULT`. `None` when OANDA does not send it.
+    /// on this transaction in Practice recordings of 2026-10-12 and 2026-12-22, on a netting and a
+    /// hedging account, always as `DEFAULT`. `None` when OANDA does not send it.
     #[serde(
         rename = "partialFill",
         default,

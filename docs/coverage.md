@@ -199,8 +199,10 @@ the costs enter `pl`, `realizedPL` or `accountBalance`, so none of these is reco
 [behaviour guide](behaviour-guide.md#fills-money-and-pnl) says so. The fixtures' values are
 synthetic.
 
-The order fields below carry neither money nor size. They are modelled because a caller that
-replaces an order cannot otherwise tell that it carries a setting the replacement would lose.
+The order fields below carry neither money nor size. `triggerMode` and `partialFill` are modelled
+because a caller that replaces an order cannot otherwise tell that it carries a setting the
+replacement would lose. `closedTradeID` and `tradeCloseTransactionID` link a cancelled exit to the
+close of its trade.
 OANDA documents none of them, except that its order endpoint page shows `partialFill` in example
 replies without defining it, so their effect is unknown. `tests/undocumented_order_fields.rs`
 decodes synthetic rows with and without each. "October" is the Practice recordings of 2026-10-12
@@ -209,15 +211,18 @@ on one hedging account; "December" is those of 2026-12-22 on a netting and a hed
 | Field | Definitions | Client | Values seen | Seen in |
 | --- | --- | --- | --- | --- |
 | `triggerMode` | `StopLossOrder`, `TrailingStopLossOrder`, `StopLossOrderTransaction`, `TrailingStopLossOrderTransaction`, `StopLossDetails`, `TrailingStopLossDetails` | `Option<OrderTriggerMode>` | `TOP_OF_BOOK` | December |
-| `triggerMode` | `StopOrder`, `StopOrderTransaction`, `StopOrderRejectTransaction` | `Option<OrderTriggerMode>` | `TOP_OF_BOOK` | October |
-| `partialFill` | `LimitOrder` | `Option<OrderPartialFill>` | `DEFAULT_FILL` | December |
-| `partialFill` | `StopOrder`, `MarketIfTouchedOrder` | `Option<OrderPartialFill>` | `DEFAULT_FILL` | October |
-| `partialFill` | `LimitOrderTransaction` | `Option<OrderPartialFill>` | `DEFAULT` | December |
-| `partialFill` | `StopOrderTransaction`, `MarketIfTouchedOrderTransaction`, `LimitOrderRejectTransaction`, `StopOrderRejectTransaction`, `MarketIfTouchedOrderRejectTransaction` | `Option<OrderPartialFill>` | `DEFAULT` | October |
+| `triggerMode` | `StopOrder`, `StopOrderTransaction` | `Option<OrderTriggerMode>` | `TOP_OF_BOOK` | October, December |
+| `triggerMode` | `StopOrderRejectTransaction` | `Option<OrderTriggerMode>` | `TOP_OF_BOOK` | October |
+| `partialFill` | `LimitOrder`, `StopOrder` | `Option<OrderPartialFill>` | `DEFAULT_FILL` | October, December |
+| `partialFill` | `MarketIfTouchedOrder` | `Option<OrderPartialFill>` | `DEFAULT_FILL` | October |
+| `partialFill` | `LimitOrderTransaction`, `StopOrderTransaction` | `Option<OrderPartialFill>` | `DEFAULT` | October, December |
+| `partialFill` | `MarketIfTouchedOrderTransaction`, `LimitOrderRejectTransaction`, `StopOrderRejectTransaction`, `MarketIfTouchedOrderRejectTransaction` | `Option<OrderPartialFill>` | `DEFAULT` | October |
 | `closedTradeID`, `tradeCloseTransactionID` | `OrderCancelTransaction` with the reason `LINKED_TRADE_CLOSED` | `Option<TradeID>`, `Option<TransactionID>` | Transaction ids | December |
 
 `StopLossOrderRejectTransaction` and `TrailingStopLossOrderRejectTransaction` do not carry
-`triggerMode`, because neither reject has been recorded.
+`triggerMode`, because neither reject has been recorded. Guaranteed stop orders, their transactions
+and their details do not carry it either, for the same reason, so this client cannot show whether
+OANDA states one there.
 
 No request with `triggerMode` or `partialFill` has been observed. The stop details serve replies
 and requests, so the client refuses to send details that state a `triggerMode`; a caller that

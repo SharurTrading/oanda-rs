@@ -37,6 +37,12 @@ jobs:
         run: cargo clippy --all-targets --all-features --locked -- -D warnings
       - name: Tests
         run: cargo test --all-features --locked
+      - name: Exact amounts under other rust_decimal features
+        run: |
+          cargo clippy -p decimal-features --all-targets --all-features --locked -- -D warnings
+          cargo test -p decimal-features --features serde-float --locked
+          cargo test -p decimal-features --features serde-arbitrary-precision --locked
+          cargo test -p decimal-features --all-features --locked
       - name: Credential-free configuration example
         run: cargo run --example exit_reserve --locked
       - name: Documentation

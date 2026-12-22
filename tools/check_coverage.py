@@ -7,6 +7,9 @@ resolve to a real #[test] function whose body decodes the contract, and every
 operation whose path ends in /stream needs a typed stream event — not two
 hardcoded method names. `tools/test_check_coverage.py` fabricates the artifact
 each check exists to reject and asserts the failure.
+
+It also refuses a decimal field that lacks the crate's exact wire format, which
+the compiler would accept.
 """
 from pathlib import Path
 import hashlib
@@ -236,6 +239,86 @@ def check_operation_names(ledger, source):
     return errors
 
 
+# Enums whose Serialize and Deserialize are written by hand, over the exact reader and writer.
+HAND_WRITTEN_DECIMALS = {'TradeCloseoutUnits', 'PositionCloseoutUnits'}
+
+
+def without_comments(source):
+    """The source with comments blanked, leaving string and character literals alone."""
+    literal = r'''(r#".*?"#|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')'''
+    return re.sub(literal + r'|//[^\n]*|/\*.*?\*/',
+                  lambda match: match.group(1) or ' ', source, flags=re.S)
+
+
+def decimal_names(source):
+    """`Decimal`, every rename of it, and every alias whose target mentions it."""
+    names = {'Decimal'} | set(re.findall(r'\bDecimal\s+as\s+(\w+)', source))
+    aliases = re.findall(r'\btype\s+(\w+)[^=;]*=\s*([^;]+);', source)
+    while True:
+        found = {name for name, target in aliases if names & set(re.findall(r'\w+', target))}
+        if found <= names:
+            return names
+        names |= found
+
+
+def type_bodies(source):
+    """Yield (name, derives serde, fields) for every struct and enum body."""
+    tokens = re.compile(r'"(?:\\.|[^"\\])*"|.', re.S)
+    for match in re.finditer(r'\b(?:struct|enum)\s+(\w+)[^;{(]*[{(]', source):
+        # Everything since the previous item, so no attribute can hide a derive.
+        header = re.split(r'[;}]', source[:match.start()])[-1]
+        fields, field, depth = [], [], 0
+        for found in tokens.finditer(source, match.end()):
+            token = found.group()
+            if token in '([{<':
+                depth += 1
+            elif token in ')]}>':
+                depth -= 1
+            if depth < 0:
+                break
+            if token == ',' and depth == 0:
+                fields.append(''.join(field))
+                field = []
+            else:
+                field.append(token)
+        serde = bool(re.search(r'\b(?:Serialize|Deserialize)\b', header))
+        yield match.group(1), serde, [*fields, ''.join(field)]
+
+
+def check_decimal_fields(source):
+    """Return the errors in how serde types hold decimals.
+
+    A field without the exact wire attribute would silently use `rust_decimal`'s own format, which
+    changes with the features other crates enable. Every field of a type with a serde
+    implementation that mentions a decimal must therefore be exactly `Decimal` or
+    `Option<Decimal>` with the matching attribute; any other shape is refused.
+    """
+    source = without_comments(source)
+    names = decimal_names(source)
+    bare = r'(?:\w+::)*(?:' + '|'.join(sorted(names)) + ')'
+    shape = re.compile(
+        r'\s*((?:#\[[^\]]*\]\s*)*)(?:pub(?:\([^)]*\))?\s+)?(?:r#)?(\w+)\s*:\s*'
+        r'(?:(' + bare + r')|Option<\s*' + bare + r'\s*>)\s*')
+    errors = []
+    for owner, derived, fields in type_bodies(source):
+        by_hand = re.search(r'\b(?:Serialize|Deserialize(?:<[^>]*>)?)\s+for\s+' + owner + r'\b', source)
+        if owner in HAND_WRITTEN_DECIMALS or not (derived or by_hand):
+            continue
+        for field in fields:
+            if not names & set(re.findall(r'\w+', re.sub(r'"[^"]*"', '', field))):
+                continue
+            match = shape.fullmatch(field)
+            if not match:
+                errors.append(f'decimal held in an unsupported form: {owner}: {" ".join(field.split())}')
+                continue
+            module = 'required' if match.group(3) else 'optional'
+            if not re.search(r'#\[serde\([^\]]*\bwith\s*=\s*"crate::decimal_wire::' + module + '"',
+                             match.group(1)):
+                errors.append(f'decimal field without its exact wire format: '
+                              f'{owner}.{match.group(2)}: decimal_wire::{module}')
+    return errors
+
+
 def real_state():
     """The checked-in ledger, spec, source, and tests, for a clean-run proof."""
     ledger = json.loads((root / 'docs' / 'coverage.json').read_text())
@@ -247,7 +330,8 @@ def real_state():
 
 def main():
     ledger, spec_bytes, source, tests = real_state()
-    errors = check(ledger, spec_bytes, source, tests) + check_operation_names(ledger, source)
+    errors = (check(ledger, spec_bytes, source, tests) + check_operation_names(ledger, source)
+              + check_decimal_fields(source))
     print('Operations:', ', '.join(f'{s}={sum(o["status"] == s for o in ledger["operations"])}' for s in ('inventoried','implemented','tested','blocked')))
     print('Definitions:', ', '.join(f'{s}={sum(d["status"] == s for d in ledger["definitions"])}' for s in ('inventoried','implemented','tested','blocked')))
     for error in errors: print('ERROR:', error, file=sys.stderr)

@@ -1,3 +1,7 @@
+# The member turns on `rust_decimal` features that this crate's own tests must not see.
+[workspace]
+members = ["tests/decimal-features"]
+
 [package]
 name = "oanda-client"
 version = "5.0.0"

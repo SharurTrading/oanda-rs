@@ -59,6 +59,10 @@ even when the wire format is unchanged.
    cargo fmt --all --check
    cargo clippy --all-targets --all-features -- -D warnings
    cargo test --all-features
+   cargo clippy -p decimal-features --all-targets --all-features -- -D warnings
+   cargo test -p decimal-features --features serde-float
+   cargo test -p decimal-features --features serde-arbitrary-precision
+   cargo test -p decimal-features --all-features
    RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps
    python3 tools/check_coverage.py
    python3 -m unittest discover -s tools -p 'test_*.py'

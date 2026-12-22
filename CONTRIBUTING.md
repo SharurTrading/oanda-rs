@@ -20,6 +20,10 @@ cargo fmt --all -- --check
 cargo clippy --all-targets --all-features --locked -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --all-features --no-deps --locked
 cargo test --all-features --locked --no-fail-fast
+cargo clippy -p decimal-features --all-targets --all-features --locked -- -D warnings
+cargo test -p decimal-features --features serde-float --locked
+cargo test -p decimal-features --features serde-arbitrary-precision --locked
+cargo test -p decimal-features --all-features --locked
 cargo run --example exit_reserve --locked
 cargo package --locked
 cargo deny --locked check
@@ -35,6 +39,12 @@ ignored read-only live probes.
 
 Integration tests that need a loopback server, an HTTP response or a fixture client use the helpers
 in `tests/support/mod.rs` (`mod support;`) rather than defining their own.
+
+A `Decimal` or `Option<Decimal>` field needs `with = "crate::decimal_wire::required"` or
+`with = "crate::decimal_wire::optional"`: `rust_decimal`'s own format changes with the features other
+crates enable. `tools/check_coverage.py` fails for a field without it. `tests/decimal-features` is a
+separate workspace package that builds the client with those features on, so do not combine
+`--workspace` with `--all-features`: that would turn them on for the client's own tests too.
 
 ## Local build cache
 

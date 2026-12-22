@@ -7,7 +7,7 @@ use crate::models::{
     WeeklyAlignment,
 };
 use crate::validation::Validate;
-use crate::{Client, Error, Result, Timestamp};
+use crate::{Client, Error, Operation, Result, Timestamp};
 use reqwest::Method;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -107,7 +107,7 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/candles/latest");
-        self.execute(RequestParts::new(Method::GET, &path).query(query)?)
+        self.execute(RequestParts::new(Operation::LatestCandles, Method::GET, &path).query(query)?)
             .await
     }
 }
@@ -187,7 +187,7 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/pricing");
-        self.execute(RequestParts::new(Method::GET, &path).query(query)?)
+        self.execute(RequestParts::new(Operation::Pricing, Method::GET, &path).query(query)?)
             .await
     }
 }
@@ -350,7 +350,7 @@ impl Client {
         let instrument_encoded = crate::client::segment(instrument.as_str());
         let path =
             format!("/v3/accounts/{account_id_encoded}/instruments/{instrument_encoded}/candles");
-        let request = RequestParts::new(Method::GET, &path);
+        let request = RequestParts::new(Operation::InstrumentCandles, Method::GET, &path);
         let request = match query {
             Some(query) => request.query(query)?,
             None => request,

@@ -10,8 +10,8 @@
     reason = "test setup and assertions fail immediately with fixture context"
 )]
 use oanda_client::{
-    AccountID, Client, InstrumentName, OperationError, OrderSpecifier, Supplied, TradeSpecifier,
-    TransactionID,
+    AccountID, Client, InstrumentName, OperationError, OrderSpecifier, PayloadEvent, Supplied,
+    TradeSpecifier, TransactionID,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -22,6 +22,39 @@ use url::Url;
 
 fn fixture<T: DeserializeOwned>(value: Value) -> T {
     serde_json::from_value(value).expect("valid fixture")
+}
+/// The public method the coverage ledger records for this request.
+fn ledger_method(method: &str, path: &str) -> String {
+    let ledger =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/coverage.json"))
+            .expect("coverage ledger");
+    let ledger: Value = serde_json::from_str(&ledger).expect("ledger JSON");
+    let parts: Vec<_> = path.split('/').collect();
+    let literal_parts = |operation: &Value| {
+        let template: Vec<_> = operation["path"].as_str()?.split('/').collect();
+        let matches = operation["method"] == method
+            && template.len() == parts.len()
+            && template
+                .iter()
+                .zip(&parts)
+                .all(|(expected, actual)| expected.starts_with('{') || expected == actual);
+        matches.then(|| {
+            template
+                .iter()
+                .filter(|part| !part.starts_with('{'))
+                .count()
+        })
+    };
+    // The most literal template wins, as `transactions/idrange` does over a transaction ID.
+    ledger["operations"]
+        .as_array()
+        .expect("ledger operations")
+        .iter()
+        .filter_map(|operation| Some((literal_parts(operation)?, operation)))
+        .max_by_key(|(literal, _)| *literal)
+        .and_then(|(_, operation)| operation["public_method"].as_str())
+        .unwrap_or_else(|| panic!("{method} {path} is not in the ledger"))
+        .to_owned()
 }
 #[allow(
     clippy::too_many_lines,
@@ -34,7 +67,12 @@ where
     F: Fn(Client) -> Fut,
     Fut: Future<Output = Result<oanda_client::ApiResponse<T>, OperationError<E>>>,
 {
-    for (success, missing_message) in [(false, false), (true, false), (false, true)] {
+    for (success, missing_message, captured) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, false, true),
+    ] {
         // Every one of the nine mutation-specific rejection schemas requires
         // errorMessage. A malformed supplied body must remain distinct from absence.
         if missing_message && method == "GET" {
@@ -55,7 +93,21 @@ where
         let status = if success { "200 OK" } else { "400 Bad Request" };
         let (url, server) = server(http(status, "application/json", body)).await;
         let client = fixture_client(url);
+        let (client, mut payloads) = if captured {
+            let (client, payloads) = client.with_payload_capture(1 << 20).expect("capture");
+            (client, Some(payloads))
+        } else {
+            (client, None)
+        };
         let result = call(client).await;
+        if let Some(payloads) = &mut payloads {
+            let Some(PayloadEvent::Payload(payload)) = payloads.try_recv() else {
+                panic!("{method} {path} delivered no payload");
+            };
+            assert_eq!(payload.operation().as_str(), ledger_method(method, path));
+            assert_eq!(payload.path(), path);
+            assert_eq!(payload.body(), body.as_bytes());
+        }
         if success {
             assert!(result.is_ok(), "{method} {path}: {result:?}");
         } else if missing_message {

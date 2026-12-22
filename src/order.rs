@@ -10,7 +10,7 @@ use crate::models::{
     OrderFillTransaction, OrderRequest, OrderStateFilter, Transaction,
 };
 use crate::validation::Validate;
-use crate::{Client, Error, Result};
+use crate::{Client, Error, Operation, Result};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
@@ -143,7 +143,7 @@ impl Client {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/orders");
         self.execute(
-            RequestParts::new(Method::POST, &path)
+            RequestParts::new(Operation::CreateOrder, Method::POST, &path)
                 .body(body)?
                 .mutation(crate::client::MutationAdmission::Ordinary(account_id)),
         )
@@ -219,7 +219,7 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/orders");
-        let request = RequestParts::new(Method::GET, &path);
+        let request = RequestParts::new(Operation::ListOrders, Method::GET, &path);
         let request = match query {
             Some(query) => request.query(query)?,
             None => request,
@@ -261,7 +261,12 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/pendingOrders");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::ListPendingOrders,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -300,7 +305,12 @@ impl Client {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let order_specifier_encoded = crate::client::segment(order_specifier.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/orders/{order_specifier_encoded}");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::OrderDetails,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -452,7 +462,7 @@ impl Client {
         let order_specifier_encoded = crate::client::segment(order_specifier.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/orders/{order_specifier_encoded}");
         self.execute(
-            RequestParts::new(Method::PUT, &path)
+            RequestParts::new(Operation::ReplaceOrder, Method::PUT, &path)
                 .body(body)?
                 .mutation(crate::client::MutationAdmission::Ordinary(account_id))
                 .client_request_id(client_request_id),
@@ -545,7 +555,7 @@ impl Client {
         let path =
             format!("/v3/accounts/{account_id_encoded}/orders/{order_specifier_encoded}/cancel");
         self.execute(
-            RequestParts::new(Method::PUT, &path)
+            RequestParts::new(Operation::CancelOrder, Method::PUT, &path)
                 .mutation(crate::client::MutationAdmission::Exit(account_id))
                 .client_request_id(client_request_id),
         )
@@ -671,7 +681,7 @@ impl Client {
             "/v3/accounts/{account_id_encoded}/orders/{order_specifier_encoded}/clientExtensions"
         );
         self.execute(
-            RequestParts::new(Method::PUT, &path)
+            RequestParts::new(Operation::UpdateOrderClientExtensions, Method::PUT, &path)
                 .body(body)?
                 .mutation(crate::client::MutationAdmission::Ordinary(account_id)),
         )

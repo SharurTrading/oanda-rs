@@ -4,7 +4,7 @@ use crate::client::RequestParts;
 use crate::ids::{AccountID, TransactionID};
 use crate::models::{Transaction, TransactionFilter};
 use crate::validation::Validate;
-use crate::{Client, Error, Result, Timestamp};
+use crate::{Client, Error, Operation, Result, Timestamp};
 use reqwest::Method;
 use serde::{Deserialize, Serialize};
 
@@ -101,7 +101,7 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/transactions");
-        let request = RequestParts::new(Method::GET, &path);
+        let request = RequestParts::new(Operation::ListTransactions, Method::GET, &path);
         let request = match query {
             Some(query) => request.query(query)?,
             None => request,
@@ -150,7 +150,12 @@ impl Client {
         let transaction_id_encoded = crate::client::segment(transaction_id.as_str());
         let path =
             format!("/v3/accounts/{account_id_encoded}/transactions/{transaction_id_encoded}");
-        self.execute(RequestParts::new(Method::GET, &path)).await
+        self.execute(RequestParts::new(
+            Operation::TransactionDetails,
+            Method::GET,
+            &path,
+        ))
+        .await
     }
 }
 
@@ -218,8 +223,10 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/transactions/idrange");
-        self.execute(RequestParts::new(Method::GET, &path).query(query)?)
-            .await
+        self.execute(
+            RequestParts::new(Operation::TransactionsByIdRange, Method::GET, &path).query(query)?,
+        )
+        .await
     }
 }
 
@@ -280,8 +287,10 @@ impl Client {
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str());
         let path = format!("/v3/accounts/{account_id_encoded}/transactions/sinceid");
-        self.execute(RequestParts::new(Method::GET, &path).query(query)?)
-            .await
+        self.execute(
+            RequestParts::new(Operation::TransactionsSinceId, Method::GET, &path).query(query)?,
+        )
+        .await
     }
 }
 

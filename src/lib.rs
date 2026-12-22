@@ -15,11 +15,13 @@ mod environment;
 mod error;
 mod ids;
 pub mod models;
+mod operation;
 #[path = "order.rs"]
 pub mod orders;
 /// Singular compatibility alias for order endpoint contracts.
 pub use orders as order;
 mod patch;
+mod payload;
 #[path = "position.rs"]
 pub mod positions;
 /// Singular compatibility alias for position endpoint contracts.
@@ -45,7 +47,11 @@ pub use diagnostics::ResponseDiagnostics;
 pub use environment::Environment;
 pub use error::{Error, GenericRejection, OperationError, Result, Supplied};
 pub use ids::*;
+pub use operation::Operation;
 pub use patch::Patch;
+pub use payload::{
+    Payload, PayloadCompleteness, PayloadEvent, PayloadLoss, PayloadReceiver, StreamPosition,
+};
 pub use redirect::RedirectTarget;
 pub use stream::{BufferedEvents, HttpStream, PriceStreamEvent, TransactionStreamEvent};
 pub use timestamp::{InvalidTimestamp, Timestamp};
@@ -62,8 +68,9 @@ pub mod instruments {
 pub mod transport {
     pub use crate::{
         Admission, ApiResponse, BufferedEvents, Client, ClientBuilder, Environment, Error,
-        GenericRejection, HttpStream, OperationError, PriceStreamEvent, RedirectTarget,
-        ResponseDiagnostics, Supplied, TransactionStreamEvent,
+        GenericRejection, HttpStream, Operation, OperationError, Payload, PayloadCompleteness,
+        PayloadEvent, PayloadLoss, PayloadReceiver, PriceStreamEvent, RedirectTarget,
+        ResponseDiagnostics, StreamPosition, Supplied, TransactionStreamEvent,
     };
 }
 

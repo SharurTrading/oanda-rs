@@ -113,7 +113,7 @@ unchanged. Every public path is unchanged.
 | --- | --- |
 | List every field of `OperationError::Rejected`, `OperationError::RejectedUnreadable`, `Error::Provider` or `Error::ProviderRateLimitedInvariant` | Bind the new `diagnostics: Box<ResponseDiagnostics>` or end the pattern with `..`. It carries the `Server`, `CF-RAY` and `cf-mitigated` response headers as `Supplied<String>` so an edge network's answer can be told from OANDA's |
 | Match `Error::ProviderRateLimited` as a unit variant | Match `Error::ProviderRateLimited { .. }`; it now carries `diagnostics` |
-| Match `Error::AmbiguousMutation { account }` | It also carries `status: Option<u16>` and `diagnostics`; use `begin_reconciliation` when exits may overlap the read |
+| Match `Error::AmbiguousMutation { account }` | It also carries `status: Option<u16>` and `diagnostics`; the reconciliation fence and `acknowledge_reconciliation` are unchanged |
 | Treat an HTTP 3xx answer as `Rejected`, `Error::Provider` or `Error::AmbiguousMutation` | Handle `Error::Redirected { status, location, request_id, diagnostics }`, reported as `OperationError::Client` on REST calls. `location` is a `Supplied<RedirectTarget>` reduced to scheme, host, non-default port and path. A redirected mutation was not executed and does not fence the account |
 | Treat a refused stream open with an unreadable body as `Error::Transport` or `Error::ResponseTooLarge` | Handle the additive `Error::ProviderUnreadable { status, request_id, diagnostics, source }`, which keeps the refusal's status and request ID |
 

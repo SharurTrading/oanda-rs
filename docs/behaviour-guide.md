@@ -436,9 +436,8 @@ The SDK fences ordinary mutations on that account (SDK).
 - Dropping a mutation's future after the SDK has reserved the account (your own
   timeout, a `select!` branch losing) fences the account too, because the SDK can no
   longer know whether the request went out.
-- A 429 is not ambiguous: OANDA refused it, and the account is not fenced.
-- A 3xx is not ambiguous either. The SDK never follows a redirect, so the request was not
-  executed at its URL; it returns `Error::Redirected` and the account is not fenced.
+- A 429 is a refusal. A 3xx returns `Error::Redirected` because the SDK never follows
+  the redirect. Neither outcome creates a fence or clears an existing one.
 - An ordinary mutation refused by the fence still spends one admitted request from
   the window because admission runs before the fence check.
 

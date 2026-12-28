@@ -113,7 +113,7 @@ unchanged. Every public path is unchanged.
 | --- | --- |
 | List every field of `OperationError::Rejected`, `OperationError::RejectedUnreadable`, `Error::Provider` or `Error::ProviderRateLimitedInvariant` | Bind the new `diagnostics: Box<ResponseDiagnostics>` or end the pattern with `..`. It carries the `Server`, `CF-RAY` and `cf-mitigated` response headers as `Supplied<String>` so an edge network's answer can be told from OANDA's |
 | Match `Error::ProviderRateLimited` as a unit variant | Match `Error::ProviderRateLimited { .. }`; it now carries `diagnostics` |
-| Match `Error::AmbiguousMutation { account }` | It also carries `status: Option<u16>` and `diagnostics`; the reconciliation fence and `acknowledge_reconciliation` are unchanged |
+| Match `Error::AmbiguousMutation { account }` | It also carries `status: Option<u16>` and `diagnostics`; use `begin_reconciliation` when exits may overlap the read |
 | Treat an HTTP 3xx answer as `Rejected`, `Error::Provider` or `Error::AmbiguousMutation` | Handle `Error::Redirected { status, location, request_id, diagnostics }`, reported as `OperationError::Client` on REST calls. `location` is a `Supplied<RedirectTarget>` reduced to scheme, host, non-default port and path. A redirected mutation was not executed and does not fence the account |
 | Treat a refused stream open with an unreadable body as `Error::Transport` or `Error::ResponseTooLarge` | Handle the additive `Error::ProviderUnreadable { status, request_id, diagnostics, source }`, which keeps the refusal's status and request ID |
 
@@ -298,7 +298,7 @@ has an example that runs offline and the full contract. In short:
 - Queueing a payload wakes a task waiting in `recv`, so that task's waker runs inside the call and
   must neither block nor panic. Tokio's wakers only schedule the task.
 - Act on the call's result, not on its payload, which can be received just before an uncertain
-  mutation fences its account.
+  mutation fences ordinary mutations on its account.
 - Captured records can run past the last typed event: when a stream is dropped, closed or fails,
   records this client had already read but never returned are still delivered, so a captured record
   was not necessarily acted on. Bytes still in the HTTP layer or the socket are neither delivered

@@ -85,9 +85,9 @@ A policy that worked (Advice): count the exits you might need (one per cancellab
 plus one close per account and instrument), cap the reserve at 20, hold the full 20
 whenever any account's state is unknown, and release it only when every account sharing
 the owner is known flat with no working orders. At 20 reserved, ordinary traffic still has
-100 requests per second. The reserve is finite: it cannot recover requests already spent,
-and it does not bypass a 429 cooldown or a
-[reconciliation fence](#after-an-ambiguous-mutation).
+100 requests per second. The reserve cannot recover spent capacity or bypass a 429 cooldown.
+These three exits can proceed during [reconciliation](#after-an-ambiguous-mutation)
+even when the reserve is off.
 
 ### Streams
 
@@ -423,49 +423,49 @@ a new order whose `clientExtensions.id` is already assigned to another *pending*
 but nothing stops a duplicate of one that already filled or was cancelled, so a blind
 resubmission is not safe (Advice).
 
-The SDK then fences the account (SDK):
+The SDK fences ordinary mutations on that account (SDK).
 
-- Every later mutation on that account is refused with `ReconciliationRequired` and not
-  sent. That includes `cancel_order`, `close_trade` and `close_position`, so a fenced
-  account cannot be flattened until you release it.
-- The fence is shared by every clone of the client, and it stays until you call
-  `acknowledge_reconciliation` for that account. Nothing releases it on its own. A
-  client built separately has its own fence, even when it shares the same `Admission`
-  owner, so send an account's mutations through clones of one client.
+- Only `cancel_order`, `close_trade` and `close_position` can proceed while any mutation is
+  pending or uncertain. Each exit has its own outcome. Its success cannot release a fence.
+- Ordinary mutations, including reduce-only order creation, fail with
+  `ReconciliationRequired` while fenced, or `MutationInFlight` while any earlier mutation
+  remains in flight. An ordinary mutation refused this way never goes to OANDA.
+- The fence and in-flight counts are shared by every clone. A separately built client
+  has its own state even if both clients share an `Admission` owner. Use clones of one
+  client for all mutations on the account.
 - Dropping a mutation's future after the SDK has reserved the account (your own
   timeout, a `select!` branch losing) fences the account too, because the SDK can no
   longer know whether the request went out.
 - A 429 is not ambiguous: OANDA refused it, and the account is not fenced.
 - A 3xx is not ambiguous either. The SDK never follows a redirect, so the request was not
   executed at its URL; it returns `Error::Redirected` and the account is not fenced.
-- A mutation refused by the fence still spends one admitted request from the window,
-  because admission runs before the fence check. For an exit, that request comes from
-  the full 120, reserve included.
+- An ordinary mutation refused by the fence still spends one admitted request from
+  the window because admission runs before the fence check.
 
-To release it (Advice):
+To reconcile the account (Advice)
 
-1. Read every transaction after the last id you applied with `transactions_since_id`,
-   and apply each one once, as in [Recovering from a gap](#recovering-from-a-gap).
-2. Only then call `acknowledge_reconciliation`. It returns an error if it could not
-   release the fence, and the account then stays fenced.
-3. Decide from what you read whether the ambiguous order exists, before sending
-   anything that depends on it. Match it by the `clientExtensions.id` you sent; an order
-   sent without one cannot be told apart afterwards, so set one on every order. A request
-   that timed out can still land after your backfill read; keep the transaction stream
-   open from before the read, as in step 1, so a late arrival still reaches you.
+1. Call `client.begin_reconciliation(&account)` before reading. Keep the returned
+   `Reconciliation` value.
+2. Keep the stream open. Read every transaction after the last id applied with
+   `transactions_since_id` and apply each once, as in
+   [Recovering from a gap](#recovering-from-a-gap). Check the account and all uncertain
+   outcomes. Match orders by the `clientExtensions.id` you sent.
+3. Call `acknowledge()` on that value only when the read covers all earlier uncertainties.
+   A newer ambiguity returns `ReconciliationRequired` and leaves the fence in place.
+   Start a fresh reconciliation in that case. Only use `acknowledge_reconciliation` if
+   concurrent mutations are excluded throughout the read and acknowledgement.
 
 > [!WARNING]
-> If your wrapper never calls `acknowledge_reconciliation`, one ambiguous mutation
-> leaves the account unable to cancel or close for the rest of the session. An exit
-> path should run step 1 and step 2 first, then send its cancels and closes.
+> A timed-out order can still arrive after the read or even after a successful close.
+> Continue following the stream. Never repeat a mutation just because its answer was lost.
 
 ## Wrapping the SDK
 
 | Rule | Why |
 | --- | --- |
 | Run one `Admission` owner per IP address and pass clones of it to every client | The limits are per IP; independent owners do not see each other (SDK) |
-| Send one mutation per account at a time | A second concurrent mutation on the same account fails with `MutationInFlight` (SDK) |
-| Treat `AmbiguousMutation` as "unknown", not "failed" | The order may have reached OANDA. The account is fenced, exits included, until you read its transactions and call `acknowledge_reconciliation`; see [After an ambiguous mutation](#after-an-ambiguous-mutation) (SDK) |
+| Serialize ordinary mutations per account | While any mutation is pending, only `cancel_order`, `close_trade` and `close_position` may proceed (SDK) |
+| Treat `AmbiguousMutation` as an unknown outcome | Ordinary mutations remain fenced. Call `begin_reconciliation` before reading, then acknowledge the read as described in [After an ambiguous mutation](#after-an-ambiguous-mutation) (SDK) |
 | Never retry a mutation automatically | The SDK never does; a blind retry can double an order (SDK) |
 | Treat HTTP 5xx, 408, timeouts and unexpected statuses on a mutation as ambiguous | The SDK reports them as `AmbiguousMutation`. A 429 or a 3xx redirect does not fence the account (SDK) |
 | Read `diagnostics` on a refusal, 429 or ambiguous mutation before blaming OANDA | `Server`, `CF-RAY` and `cf-mitigated` show when an edge network, not OANDA's servers, answered (SDK) |

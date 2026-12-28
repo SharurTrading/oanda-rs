@@ -288,7 +288,7 @@ impl Client {
     /// Returns [`crate::OperationError::Client`] for invalid input, admission, transport, or
     /// malformed response failures. Provider refusals return [`crate::OperationError::Rejected`]
     /// or [`crate::OperationError::RejectedUnreadable`] when the rejection body cannot be read.
-    /// An uncertain sent mutation fences this account until caller-acknowledged reconciliation.
+    /// An uncertain outcome fences ordinary mutations on this account until reconciliation.
     pub async fn configure_account(
         &self,
         account_id: &AccountID,

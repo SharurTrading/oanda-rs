@@ -220,9 +220,14 @@ environment variables set, run `cargo run --example practice_account`. Select
   automatically retried.
 - Caller-injected token strings are redacted and zeroized when their builder or last client
   owner drops. This covers the library-owned string, not copies owned by the caller or transport.
-- An ambiguous mutation fences further mutations for its account across client clones. Read OANDA
-  account and transaction state before calling `acknowledge_reconciliation`, which reports whether
-  it released the fence.
+- Only `cancel_order`, `close_position` and `close_trade` can proceed while another mutation
+  on the account is pending or uncertain. Replies can arrive in any order. A successful exit
+  does not settle an earlier request. All other mutations, including reduce-only order creation,
+  require every in-flight mutation to finish and every ambiguity to be reconciled.
+- Before reading OANDA account and transaction state, call `client.begin_reconciliation(&account)`.
+  After reconciling, call `acknowledge()` on the returned value. If an exit became uncertain
+  during the read, acknowledgement returns `Error::ReconciliationRequired` and the fence stays
+  in place. Use `acknowledge_reconciliation` only when you can exclude concurrent mutations.
 - Pricing and transaction streams use HTTP/1.1, including when a consumer enables HTTP/2
   on reqwest through Cargo feature unification. REST protocol negotiation is independent.
   The streams are incremental and newline-delimited, with typed heartbeats. Records are bounded individually by a local hostile-input limit of 1 MiB, and the
@@ -403,11 +408,10 @@ and traffic on the same egress address.
 
 > [!IMPORTANT]
 > This is finite shared capacity, not an exclusive or unlimited Flatten allowance. Provider
-> cooldown, the aggregate limit, account reconciliation fences and in-flight mutation exclusion
-> still apply to exits. A mutation refused by local request-budget admission returns
+> cooldown, the aggregate limit and connector pacing still apply to exits. A mutation refused by local request-budget admission returns
 > `Error::RateLimited` immediately without a wire attempt. An admitted mutation may wait for
 > bounded transport establishment, then makes one send with no automatic retry. An uncertain
-> post-send result fences that account until caller-acknowledged reconciliation. Reads and stream
+> post-send result fences ordinary mutations until caller-acknowledged reconciliation. Reads and stream
 > starts can wait for connector capacity. Stream leases and connector pacing are shared only within one owner.
 > Trading state, reserve sizing, account selection and recovery remain the outer wrapper's work.
 

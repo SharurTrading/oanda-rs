@@ -287,7 +287,8 @@ impl Client {
     /// Returns [`crate::OperationError::Client`] for invalid input, admission, transport, or
     /// malformed response failures. Provider refusals return [`crate::OperationError::Rejected`]
     /// or [`crate::OperationError::RejectedUnreadable`] when the rejection body cannot be read.
-    /// An uncertain sent mutation fences this account until caller-acknowledged reconciliation.
+    /// This exit can overlap another mutation or proceed during reconciliation.
+    /// Its own uncertain outcome fences ordinary mutations until reconciliation.
     pub async fn close_trade(
         &self,
         account_id: &AccountID,
@@ -404,7 +405,7 @@ impl Client {
     /// Returns [`crate::OperationError::Client`] for invalid input, admission, transport, or
     /// malformed response failures. Provider refusals return [`crate::OperationError::Rejected`]
     /// or [`crate::OperationError::RejectedUnreadable`] when the rejection body cannot be read.
-    /// An uncertain sent mutation fences this account until caller-acknowledged reconciliation.
+    /// An uncertain outcome fences ordinary mutations on this account until reconciliation.
     pub async fn update_trade_client_extensions(
         &self,
         account_id: &AccountID,
@@ -708,7 +709,7 @@ impl Client {
     /// Returns [`crate::OperationError::Client`] for invalid input, admission, transport, or
     /// malformed response failures. Provider refusals return [`crate::OperationError::Rejected`]
     /// or [`crate::OperationError::RejectedUnreadable`] when the rejection body cannot be read.
-    /// An uncertain sent mutation fences this account until caller-acknowledged reconciliation.
+    /// An uncertain outcome fences ordinary mutations on this account until reconciliation.
     pub async fn set_trade_dependent_orders(
         &self,
         account_id: &AccountID,

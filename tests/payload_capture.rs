@@ -608,13 +608,17 @@ async fn observed(mode: Mode) -> Vec<String> {
     let trade = oanda_client::TradeSpecifier::new("20").expect("trade");
     let close = CloseTradeBody { units: None };
     let mut seen = vec![format!("{:?}", client.account_summary(&id).await)];
-    // Rejected twice, then undecodable, so the fourth mutation is refused locally.
-    for _ in 0..4 {
+    // Rejected twice, then undecodable, so a configuration change is refused locally.
+    for _ in 0..3 {
         seen.push(format!(
             "{:?}",
             client.close_trade(&id, &trade, &close).await
         ));
     }
+    seen.push(format!(
+        "{:?}",
+        client.configure_account(&id, &alias()).await
+    ));
     client.acknowledge_reconciliation(&id).expect("acknowledge");
     // An uncertain status, then its fence.
     for _ in 0..2 {

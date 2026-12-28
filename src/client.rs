@@ -17,7 +17,7 @@ use reqwest::{Method, StatusCode, Url};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     fmt,
     sync::{Arc, Mutex},
     time::Duration,
@@ -73,8 +73,8 @@ pub(crate) struct Inner {
     pub datetime_format: AcceptDatetimeFormat,
     wall_clock: Box<dyn Fn() -> Timestamp + Send + Sync>,
     pub(crate) admission: Admission,
-    fenced: Mutex<HashSet<AccountID>>,
-    in_flight: Mutex<HashSet<AccountID>>,
+    fenced: Mutex<HashMap<AccountID, Arc<()>>>,
+    in_flight: Mutex<HashMap<AccountID, usize>>,
 }
 
 #[derive(Clone, Copy)]
@@ -203,7 +203,7 @@ impl Client {
     /// that got no response has no payload.
     ///
     /// The handle shares everything else with this client: connections, admission, account
-    /// fences and the one-mutation-at-a-time rule. This client itself is unchanged, and calls
+    /// fences and in-flight mutation counts. This client itself is unchanged, and calls
     /// made through it are not captured. Calling this on a capturing handle returns one that
     /// reports only to the new receiver.
     ///
@@ -308,22 +308,40 @@ impl Client {
         Ok((client, receiver))
     }
 
-    /// Allow mutations after the caller has reconciled this account against OANDA state.
+    /// Remember which uncertain outcomes a subsequent account read can cover.
     ///
-    /// This is an acknowledgement by the caller, not a state query performed by the client.
+    /// Call this before reading OANDA state, then call [`Reconciliation::acknowledge`]
+    /// only once reconciliation succeeds. A concurrent exit can create a newer fence.
     ///
     /// # Errors
     ///
-    /// Returns an error when the shared fence set cannot be locked. The account then stays
-    /// fenced, so its remaining mutations are refused until a client that can lock succeeds.
-    pub fn acknowledge_reconciliation(&self, account: &AccountID) -> Result<()> {
-        let mut fenced = self
+    /// Returns [`Error::Invariant`] if the shared fence lock is poisoned.
+    pub fn begin_reconciliation<'a>(
+        &'a self,
+        account: &'a AccountID,
+    ) -> Result<Reconciliation<'a>> {
+        let fences = self
             .inner
             .fenced
             .lock()
             .map_err(|_| Error::Invariant("reconciliation lock poisoned"))?;
-        fenced.remove(account);
-        Ok(())
+        Ok(Reconciliation {
+            client: self,
+            account,
+            fence: fences.get(account).cloned(),
+        })
+    }
+
+    /// Release the current fence after reconciling all uncertain outcomes for this account.
+    ///
+    /// Use this only when no other mutation can become ambiguous between the read
+    /// and this call. For concurrent calls use [`Self::begin_reconciliation`] before reading.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the fence lock is poisoned or a newer fence appears.
+    pub fn acknowledge_reconciliation(&self, account: &AccountID) -> Result<()> {
+        self.begin_reconciliation(account)?.acknowledge()
     }
 
     // Transport success, rejection, and ambiguity handling stay together for auditability.
@@ -355,10 +373,10 @@ impl Client {
             .build()
             .map_err(|error| Error::InvalidInput(error.to_string()))?;
         self.admit(mutation_account.is_some(), exit).await?;
-        // Reserve the account before the first network await. This prevents two
-        // concurrent clones from sending mutations whose outcomes cannot be ordered.
-        let mut guard = mutation_account
-            .map(|account| MutationGuard::new(self.inner.clone(), account))
+        // Every send owns its reservation and its own ambiguity guard.
+        let mut guard = parts
+            .mutation
+            .map(|mutation| MutationGuard::new(Arc::clone(&self.inner), mutation))
             .transpose()?;
         let response =
             self.inner
@@ -747,8 +765,8 @@ impl ClientBuilder {
                 datetime_format: self.datetime_format,
                 wall_clock: self.wall_clock,
                 admission,
-                fenced: Mutex::new(HashSet::new()),
-                in_flight: Mutex::new(HashSet::new()),
+                fenced: Mutex::new(HashMap::new()),
+                in_flight: Mutex::new(HashMap::new()),
             }),
             capture: None,
         })
@@ -918,34 +936,78 @@ impl ProviderError {
     };
 }
 
+/// The fence observed before an account read. Dropping it leaves the fence in place.
+#[must_use]
+pub struct Reconciliation<'a> {
+    client: &'a Client,
+    account: &'a AccountID,
+    fence: Option<Arc<()>>,
+}
+
+impl Reconciliation<'_> {
+    /// Confirm that the caller has reconciled the account against OANDA state.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::ReconciliationRequired`] without clearing a newer ambiguity,
+    /// or [`Error::Invariant`] if the shared fence lock is poisoned.
+    pub fn acknowledge(self) -> Result<()> {
+        let mut fences = self
+            .client
+            .inner
+            .fenced
+            .lock()
+            .map_err(|_| Error::Invariant("reconciliation lock poisoned"))?;
+        if let Some(current) = fences.get(self.account) {
+            if !self
+                .fence
+                .is_some_and(|observed| Arc::ptr_eq(current, &observed))
+            {
+                return Err(Error::ReconciliationRequired {
+                    account: self.account.clone(),
+                });
+            }
+            fences.remove(self.account);
+        }
+        Ok(())
+    }
+}
+
 struct MutationGuard {
     inner: Arc<Inner>,
     account: AccountID,
     armed: bool,
 }
 impl MutationGuard {
-    fn new(inner: Arc<Inner>, account: &AccountID) -> Result<Self> {
+    fn new(inner: Arc<Inner>, mutation: MutationAdmission<'_>) -> Result<Self> {
+        let account = mutation.account();
         // Check every fallible prerequisite while holding the reservation lock, then insert.
         // A poisoned fence lock cannot leave a reservation without an owning guard.
         let mut in_flight = inner
             .in_flight
             .lock()
             .map_err(|_| Error::Invariant("mutation lock poisoned"))?;
-        if inner
-            .fenced
-            .lock()
-            .map_err(|_| Error::Invariant("reconciliation lock poisoned"))?
-            .contains(account)
-        {
-            return Err(Error::ReconciliationRequired {
-                account: account.clone(),
-            });
+        if matches!(mutation, MutationAdmission::Ordinary(_)) {
+            if inner
+                .fenced
+                .lock()
+                .map_err(|_| Error::Invariant("reconciliation lock poisoned"))?
+                .contains_key(account)
+            {
+                return Err(Error::ReconciliationRequired {
+                    account: account.clone(),
+                });
+            }
+            if in_flight.contains_key(account) {
+                return Err(Error::MutationInFlight {
+                    account: account.clone(),
+                });
+            }
         }
-        if !in_flight.insert(account.clone()) {
-            return Err(Error::MutationInFlight {
-                account: account.clone(),
-            });
-        }
+        let count = in_flight.entry(account.clone()).or_default();
+        *count = count
+            .checked_add(1)
+            .ok_or(Error::Invariant("mutation count overflow"))?;
         drop(in_flight);
         Ok(Self {
             inner,
@@ -953,6 +1015,7 @@ impl MutationGuard {
             armed: true,
         })
     }
+
     fn disarm(&mut self) {
         self.armed = false;
     }
@@ -961,7 +1024,7 @@ impl Drop for MutationGuard {
     fn drop(&mut self) {
         // A dropped guard cannot report a failure, so it must not skip the fence:
         // the ambiguity it stands for is exactly what a later mutation must not
-        // act on. The critical sections hold plain `HashSet` values, so a
+        // act on. The critical sections hold plain `HashMap` values, so a
         // poisoned lock still carries the readable account set.
         if self.armed {
             let mut fenced = self
@@ -969,14 +1032,20 @@ impl Drop for MutationGuard {
                 .fenced
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            fenced.insert(self.account.clone());
+            fenced.insert(self.account.clone(), Arc::new(()));
         }
         let mut in_flight = self
             .inner
             .in_flight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        in_flight.remove(&self.account);
+        if let Some(count) = in_flight.get_mut(&self.account) {
+            if *count == 1 {
+                in_flight.remove(&self.account);
+            } else {
+                *count -= 1;
+            }
+        }
     }
 }
 
@@ -1108,22 +1177,23 @@ mod tests {
         let account = AccountID::new("101-001-1-001");
         assert!(account.is_ok());
         let Ok(account) = account else { return };
-        let first = MutationGuard::new(client.inner.clone(), &account);
+        let first = MutationGuard::new(client.inner.clone(), MutationAdmission::Ordinary(&account));
         assert!(first.is_ok());
         let Ok(first) = first else { return };
         assert!(matches!(
-            MutationGuard::new(client.clone().inner, &account),
+            MutationGuard::new(client.clone().inner, MutationAdmission::Ordinary(&account)),
             Err(Error::MutationInFlight { .. })
         ));
         drop(first);
         assert!(matches!(
-            MutationGuard::new(client.inner.clone(), &account),
+            MutationGuard::new(client.inner.clone(), MutationAdmission::Ordinary(&account)),
             Err(Error::ReconciliationRequired { .. })
         ));
         let other = AccountID::new("101-001-1-002");
         assert!(other.is_ok());
         if let Ok(other) = other {
-            let mut independent = MutationGuard::new(client.inner.clone(), &other);
+            let mut independent =
+                MutationGuard::new(client.inner.clone(), MutationAdmission::Ordinary(&other));
             assert!(independent.is_ok());
             if let Ok(ref mut guard) = independent {
                 guard.disarm();
@@ -1132,7 +1202,8 @@ mod tests {
         client
             .acknowledge_reconciliation(&account)
             .expect("fence released");
-        let mut next = MutationGuard::new(client.inner.clone(), &account);
+        let mut next =
+            MutationGuard::new(client.inner.clone(), MutationAdmission::Ordinary(&account));
         assert!(next.is_ok());
         if let Ok(ref mut guard) = next {
             guard.disarm();
@@ -1158,7 +1229,7 @@ mod tests {
         let account = AccountID::new("101-001-1-001");
         assert!(account.is_ok());
         let Ok(account) = account else { return };
-        let guard = MutationGuard::new(client.inner.clone(), &account);
+        let guard = MutationGuard::new(client.inner.clone(), MutationAdmission::Ordinary(&account));
         assert!(guard.is_ok());
         let Ok(guard) = guard else { return };
         // The locks fail after the guard is armed, which is the only ordering in
@@ -1172,7 +1243,7 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(
-            fenced.contains(&account),
+            fenced.contains_key(&account),
             "the ambiguity must be fenced, not dropped"
         );
         let in_flight = client
@@ -1180,7 +1251,7 @@ mod tests {
             .in_flight
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert!(!in_flight.contains(&account));
+        assert!(!in_flight.contains_key(&account));
     }
 
     #[test]
@@ -1197,7 +1268,7 @@ mod tests {
                 .fenced
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            fenced.insert(account.clone());
+            fenced.insert(account.clone(), Arc::new(()));
         }
         poison(&client.inner.fenced);
         assert!(matches!(
@@ -1209,7 +1280,7 @@ mod tests {
             .fenced
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert!(fenced.contains(&account));
+        assert!(fenced.contains_key(&account));
     }
 
     fn assert_cooldown(header: Option<&str>, expected: Duration) {
@@ -1643,7 +1714,7 @@ mod tests {
         let account = AccountID::new("fixture-account").expect("account");
         poison(&client.inner.fenced);
         assert!(matches!(
-            MutationGuard::new(client.inner.clone(), &account),
+            MutationGuard::new(client.inner.clone(), MutationAdmission::Ordinary(&account)),
             Err(Error::Invariant(_))
         ));
         assert!(

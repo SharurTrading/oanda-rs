@@ -42,7 +42,7 @@ pub use transactions as transaction;
 mod validation;
 
 pub use admission::Admission;
-pub use client::{ApiResponse, Client, ClientBuilder};
+pub use client::{ApiResponse, Client, ClientBuilder, Reconciliation};
 pub use diagnostics::ResponseDiagnostics;
 pub use environment::Environment;
 pub use error::{Error, GenericRejection, OperationError, Result, Supplied};
@@ -69,8 +69,8 @@ pub mod transport {
     pub use crate::{
         Admission, ApiResponse, BufferedEvents, Client, ClientBuilder, Environment, Error,
         GenericRejection, HttpStream, Operation, OperationError, Payload, PayloadCompleteness,
-        PayloadEvent, PayloadLoss, PayloadReceiver, PriceStreamEvent, RedirectTarget,
-        ResponseDiagnostics, StreamPosition, Supplied, TransactionStreamEvent,
+        PayloadEvent, PayloadLoss, PayloadReceiver, PriceStreamEvent, Reconciliation,
+        RedirectTarget, ResponseDiagnostics, StreamPosition, Supplied, TransactionStreamEvent,
     };
 }
 

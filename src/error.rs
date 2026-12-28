@@ -210,7 +210,7 @@ pub enum Error {
         /// field is `Absent` when no response arrived.
         diagnostics: Box<crate::ResponseDiagnostics>,
     },
-    /// This account requires explicit reconciliation before another mutation.
+    /// This account requires explicit reconciliation before another ordinary mutation.
     #[error("OANDA account {account} requires reconciliation")]
     ReconciliationRequired {
         /// Affected account identifier.

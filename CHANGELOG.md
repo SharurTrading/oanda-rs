@@ -10,6 +10,13 @@ first public release.
 
 ## [Unreleased]
 
+- Breaking behavior change. Explicit order cancellation and position or trade closes may be
+  sent while another mutation is pending or the account needs reconciliation. Each is still
+  single-attempt and subject to shared rate limits. Ordinary mutations remain blocked until
+  all in-flight mutations finish and any uncertain outcomes are reconciled.
+  Use `Client::begin_reconciliation` before the read and `Reconciliation::acknowledge` after it
+  to avoid clearing a concurrent exit's newer uncertainty.
+
 - Breaking: an operation refuses an account, order, trade, transaction or instrument identifier
   that is `.` or `..` when its request path would name it, with the new
   `Error::InvalidIdentifier(InvalidId)`. No request is sent, no request capacity is used and the

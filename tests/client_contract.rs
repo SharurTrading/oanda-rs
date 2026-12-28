@@ -848,33 +848,134 @@ async fn reserved_cancel_429_installs_shared_cooldown_without_a_second_send() {
     );
 }
 
+fn account_change() -> oanda_client::account::ConfigureAccountBody {
+    oanda_client::account::ConfigureAccountBody {
+        alias: Some("renamed".into()),
+        margin_rate: None,
+    }
+}
+
 #[tokio::test]
-async fn reserved_cancel_ambiguous_response_fences_further_exits_without_retry() {
-    let (url, server) = server(Vec::new()).await;
-    let client = Client::builder(Environment::Practice, "fixture")
-        .endpoints(url.clone(), url)
-        .exit_reserve(2)
-        .build()
-        .expect("client");
+async fn a_read_cannot_release_a_newer_fence_after_another_exit_loses_its_reply() {
+    let (url, server) = servers(vec![Vec::new(), Vec::new()]).await;
+    let client = fixture_client(url);
     let account = AccountID::new("fixture-account").expect("account");
-    let order = oanda_client::OrderSpecifier::new("fixture-order").expect("order");
+    let lost = async |order| {
+        let order = oanda_client::OrderSpecifier::new(order).expect("order");
+        assert!(matches!(
+            client.cancel_order(&account, &order, None).await,
+            Err(OperationError::Client(Error::AmbiguousMutation { .. }))
+        ));
+    };
+    lost("first").await;
+    let read = client.begin_reconciliation(&account).expect("first fence");
+    lost("second").await;
     assert!(matches!(
-        client.cancel_order(&account, &order, None).await,
-        Err(OperationError::Client(Error::AmbiguousMutation { .. }))
+        read.acknowledge(),
+        Err(Error::ReconciliationRequired { .. })
     ));
     assert!(matches!(
-        client.clone().cancel_order(&account, &order, None).await,
+        client.configure_account(&account, &account_change()).await,
         Err(OperationError::Client(Error::ReconciliationRequired { .. }))
     ));
-    let request = server.await.expect("server");
+    client
+        .begin_reconciliation(&account)
+        .expect("latest fence")
+        .acknowledge()
+        .expect("acknowledged");
+    assert_eq!(server.await.expect("server").len(), 2);
+}
+
+#[tokio::test]
+async fn an_explicit_cancel_can_cross_a_fence_without_releasing_it_or_retrying_the_lost_cancel() {
+    let (url, server) = servers(vec![Vec::new(), http_json("200 OK", "{}")]).await;
+    let client = fixture_client(url);
+    let account = AccountID::new("fixture-account").expect("account");
+    let first = oanda_client::OrderSpecifier::new("first").expect("order");
+    let second = oanda_client::OrderSpecifier::new("second").expect("order");
+    assert!(matches!(
+        client.cancel_order(&account, &first, None).await,
+        Err(OperationError::Client(Error::AmbiguousMutation { .. }))
+    ));
+    client
+        .clone()
+        .cancel_order(&account, &second, None)
+        .await
+        .expect("independent cancel");
+    assert!(matches!(
+        client.configure_account(&account, &account_change()).await,
+        Err(OperationError::Client(Error::ReconciliationRequired { .. }))
+    ));
+    let requests = server.await.expect("server");
     assert!(
-        request
-            .starts_with("PUT /v3/accounts/fixture-account/orders/fixture-order/cancel HTTP/1.1")
+        requests[0].starts_with("PUT /v3/accounts/fixture-account/orders/first/cancel HTTP/1.1")
+    );
+    assert!(
+        requests[1].starts_with("PUT /v3/accounts/fixture-account/orders/second/cancel HTTP/1.1")
     );
 }
 
 #[tokio::test]
-async fn reserved_cancel_timeout_is_ambiguous_and_fences_further_exit_attempts() {
+async fn an_exit_finishing_before_an_ordinary_mutation_keeps_the_ordinary_reservation() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback");
+    let url = Url::parse(&format!(
+        "http://{}/",
+        listener.local_addr().expect("address")
+    ))
+    .expect("URL");
+    let client = fixture_client(url);
+    let account = AccountID::new("fixture-account").expect("account");
+    let order = oanda_client::OrderSpecifier::new("fixture-order").expect("order");
+    let change = account_change();
+    let ordinary = client.configure_account(&account, &change);
+    tokio::pin!(ordinary);
+    let mut first = tokio::select! {
+        result = &mut ordinary => panic!("early result {result:?}"),
+        accepted = async {
+            let mut socket = listener.accept().await.expect("accept").0;
+            support::read_request(&mut socket, &mut Vec::new()).await.expect("request");
+            socket
+        } => accepted,
+    };
+    let reply =
+        tokio::spawn(async move {
+            let mut socket = listener.accept().await.expect("accept").0;
+            let cancel = support::read_request(&mut socket, &mut Vec::new())
+                .await
+                .expect("cancel");
+            assert!(cancel.starts_with(
+                b"PUT /v3/accounts/fixture-account/orders/fixture-order/cancel HTTP/1.1"
+            ));
+            socket
+                .write_all(&http_json("200 OK", "{}"))
+                .await
+                .expect("write");
+        });
+    client
+        .clone()
+        .cancel_order(&account, &order, None)
+        .await
+        .expect("cancel");
+    reply.await.expect("reply");
+    assert!(matches!(
+        client.configure_account(&account, &change).await,
+        Err(OperationError::Client(Error::MutationInFlight { .. }))
+    ));
+    first
+        .write_all(&http_json(
+            "400 Bad Request",
+            r#"{"errorMessage":"refused"}"#,
+        ))
+        .await
+        .expect("late answer");
+    assert!(matches!(
+        ordinary.await,
+        Err(OperationError::Rejected { status: 400, .. })
+    ));
+}
+
+#[tokio::test]
+async fn reserved_cancel_timeout_is_ambiguous_and_fences_ordinary_mutations() {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("loopback");
     let url = Url::parse(&format!(
         "http://{}/",
@@ -918,7 +1019,7 @@ async fn reserved_cancel_timeout_is_ambiguous_and_fences_further_exit_attempts()
         Err(OperationError::Client(Error::AmbiguousMutation { .. }))
     ));
     assert!(matches!(
-        client.cancel_order(&account, &order, None).await,
+        client.configure_account(&account, &account_change()).await,
         Err(OperationError::Client(Error::ReconciliationRequired { .. }))
     ));
     tokio::time::resume();

@@ -98,7 +98,8 @@ Pricing and transaction streams are long HTTP/1.1 responses with one JSON record
 | --- | --- |
 | Both streams send a heartbeat every 5 seconds | Docs |
 | If no data arrives for 30 seconds, the SDK ends the stream with a transport error | SDK |
-| A malformed or oversized record (over 1 MiB), a backlog over 16 MiB, end of file or any read error ends the stream. The SDK never reconnects or skips ahead | SDK |
+| A complete malformed record yields `StreamRecordLoss`. Later records remain available in order. The caller owns recovery from the gap | SDK |
+| An oversized record (over 1 MiB), a backlog over 16 MiB, end of file or any read error ends the stream. The SDK never reconnects or skips ahead | SDK |
 | Each `HttpStream` is one "generation". After it ends you open a new one and treat the time between as a gap | SDK |
 | The SDK bounds the connection attempt, but not the wait for the response headers. Put your own deadline around `stream_pricing` and `stream_transactions` | SDK |
 | Some stream opens waited about 21 to 23 seconds and then got HTTP 520. Others opened in under 2.5 seconds. One slow transaction-stream open still succeeded after 23 seconds. In one run three transaction-stream opens in a row returned HTTP 520, and a slow open took up to about 30 seconds to fail; later runs succeeded. The cause is not known | Seen |
@@ -301,8 +302,8 @@ whole, and the open side is not closed either (Seen):
 
 The SDK returns a 400 as `OperationError::Rejected`, a definitive refusal and not an
 ambiguous mutation, so this refusal does not fence the account and the next mutation is
-not blocked (SDK). The rejection body arrives wrapped in `Supplied<..>`: the reject
-transactions are in `Supplied::Decoded(ClosePositionRejection)` when the body matches the
+not blocked (SDK). The rejection body is a `Supplied<Box<ClosePositionRejection>>`.
+The reject transactions are in `Supplied::Decoded` when the body matches the
 documented shape, and a body that does not match is still `Rejected`, as
 `Supplied::Undecoded` (SDK). So read the position first and name only a side you know is
 open, with the other side `NONE`. `ALL` on both sides is not a safe way to say "close

@@ -124,7 +124,7 @@ as `CandlestickGranularity::Unknown` rather than dropped.
 
 A definitive provider rejection reports only what OANDA sent. `OperationError::Rejected::code` and
 `::message` are `Option<String>` and are `None` when OANDA supplied no readable reason, and
-`::body` is a `Supplied<R>` that separates a body OANDA did not send (`Absent`), one this client
+`::body` is a `Supplied<Box<R>>` that separates a body OANDA did not send (`Absent`), one this client
 decoded (`Decoded`), and one that arrived but did not match the documented shape (`Undecoded`).
 `Error::Provider` uses the same `Option` fields for a refused stream, and a refused stream whose
 body cannot be read is `Error::ProviderUnreadable` with its status, request ID, diagnostics and
@@ -142,7 +142,7 @@ document a rejection body — the mutations and `configure_account` — carry a 
 body, so their methods reject through the reviewed
 [`GenericRejection`](https://docs.rs/oanda-rs) common error fields
 (`"rejection": "generic"`) instead of a per-endpoint struct with fields OANDA never documented; the
-`Supplied<R>` evidence contract and the `errorCode`/`errorMessage` read from the body apply
+`Supplied<Box<R>>` evidence contract and the `errorCode`/`errorMessage` read from the body apply
 unchanged. Every operation carries one of these two decisions, hand-maintained
 in the ledger and the method signature: no rejection pair, empty success
 struct, `String` alias, or field description is invented. The 22 removed

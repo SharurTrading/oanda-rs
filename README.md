@@ -177,13 +177,13 @@ environment variables set, run `cargo run --example practice_account`. Select
   trade, position, transaction, candle, and pricing methods. Responses include typed provider
   fields, typed rejection bodies, request IDs, and pagination metadata where documented.
 - A definitive rejection reports only what OANDA sent. Its `code` and `message` are `None` when
-  OANDA supplied no readable reason, and its typed `body` is a `Supplied<T>` that separates a body
+  OANDA supplied no readable reason, and its typed `body` is a `Supplied<Box<R>>` that separates a body
   OANDA did not send from one that arrived and could not be decoded. The client never invents a
   reason. Endpoint rejection bodies require their documented `errorMessage`; an unreadable or
   oversized definitive rejection body returns `RejectedUnreadable` with its status, observed
   request ID, and typed read error. These definitive outcomes do not fence the account.
   Upgrading from an earlier build: `Rejected::message` and `Error::Provider::message` are
-  now `Option<String>`, `Rejected::body` is `Supplied<R>`, and `acknowledge_reconciliation`
+  now `Option<String>`, `Rejected::body` is `Supplied<Box<R>>`, and `acknowledge_reconciliation`
   returns `Result` — match arms and acknowledgement call sites need updating. A response's
   `request_id` and `next_page` are likewise `Supplied`: `Undecoded` means OANDA offered a value
   this client could not read, which is a different fact from no value being offered.

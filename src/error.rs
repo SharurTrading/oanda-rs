@@ -101,8 +101,9 @@ pub enum OperationError<R> {
         code: Option<String>,
         /// OANDA's `errorMessage`, when it supplied a readable one.
         message: Option<String>,
-        /// The endpoint's documented rejection fields, or what OANDA actually sent for them.
-        body: Supplied<R>,
+        /// Only decoded bodies allocate space for the endpoint's rejection fields.
+        /// The box keeps large transaction models out of the inline error.
+        body: Supplied<Box<R>>,
         /// Diagnostic headers that say which network layer answered.
         diagnostics: Box<crate::ResponseDiagnostics>,
     },

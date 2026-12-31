@@ -481,10 +481,10 @@ impl Client {
             }
             .into());
         }
-        let body: Supplied<R> = if bytes.iter().all(u8::is_ascii_whitespace) {
+        let body: Supplied<Box<R>> = if bytes.iter().all(u8::is_ascii_whitespace) {
             Supplied::Absent
         } else {
-            match serde_json::from_slice::<R>(bytes) {
+            match serde_json::from_slice::<Box<R>>(bytes) {
                 Ok(value) => Supplied::Decoded(value),
                 Err(_) => Supplied::Undecoded,
             }

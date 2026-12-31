@@ -8,7 +8,11 @@ SPDX-License-Identifier: MIT-0
 All notable changes will be documented here. This project follows Semantic Versioning after its
 first public release.
 
-## [Unreleased]
+## [6.0.0] - 2026-12-31
+
+This major release changes how explicit exits interact with account reconciliation,
+boxes decoded rejection bodies, adds fields to public models and tightens request paths.
+See [Upgrading from 5.x](https://github.com/SharurTrading/oanda-rs#upgrading-from-5x).
 
 - Breaking for callers that use the concrete error payload type. A definitive rejection now
   carries `Supplied<Box<R>>`. Only a decoded body allocates space for the rejection model.
@@ -57,9 +61,9 @@ first public release.
   `Error::InvalidIdentifier(InvalidId)`. No request is sent, no request capacity is used and the
   account is not fenced. A URL resolves these spellings as navigation, so
   `cancel_order` with the specifier `..` sent `PUT /v3/accounts/{account}/cancel`.
-  `InvalidIdKind` gains the `DotSegment` variant, so code that matches it exhaustively needs a new
-  arm for each new variant. Constructing an identifier and decoding a reply are unchanged: a reply that contains such
-  an identifier still decodes. Apart from the reserved transaction routes, other identifiers keep their exact paths, including `@.`, `@..`
+  Handle `InvalidIdKind::DotSegment` in exhaustive matches. Construction and decoding still
+  preserve these identifiers. Apart from the reserved transaction routes, other identifiers
+  keep their exact paths, including `@.`, `@..`
   and names that contain `/`, `\`, `%`, `?` or `#`, which are percent-encoded. `InvalidId` now
   converts into `Error`.
 - Add `Client::with_payload_capture(max_bytes)`, which derives a client handle and a
@@ -272,6 +276,7 @@ for downstream changes.
   exchange). Lockfile-only: the published crate never pins transitive versions, so consumers
   resolve the fixed rustls through their own lockfiles.
 
+[6.0.0]: https://github.com/SharurTrading/oanda-rs/compare/v5.0.0...v6.0.0
 [5.0.0]: https://github.com/SharurTrading/oanda-rs/compare/v4.1.0...v5.0.0
 [4.1.0]: https://github.com/SharurTrading/oanda-rs/compare/v4.0.0...v4.1.0
 [4.0.0]: https://github.com/SharurTrading/oanda-rs/compare/v3.0.0...v4.0.0

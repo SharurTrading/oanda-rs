@@ -5,9 +5,7 @@
 Releases are cut from a pull request and published manually. The crate has no
 credentialed release workflow; CI remains read-only. The release gate in
 `AGENTS.md` governs the sequence — this guide is the operator checklist that
-executes it. Track the 4.0.0 release in
-[#88](https://github.com/SharurTrading/oanda-rs/issues/88) and leave that issue
-open until publication and consumer verification are complete.
+executes it. Keep any release tracking issue open until publication and consumer verification are complete.
 
 ## Coverage gate
 
@@ -38,7 +36,8 @@ even when the wire format is unchanged.
    `publish` registry and `include` whitelist are unchanged. The whitelist
    ships only the release surface (`src/`, `examples/`, `tests/`, changelog,
    lockfile, license, README, security policy); repository tooling under
-   `tools/`, the docs, the pinned spec, and CI never publish.
+   `tools/`, the docs, the pinned spec, and CI never publish. The two integration tests
+   that require the pinned spec (`enum_variants` and `tagged_variants`) stay in the repository.
    `tests/decimal-features` has its own lock file, which also records this
    crate's version and dependencies. After changing either in `Cargo.toml`, run
    `cargo update --manifest-path tests/decimal-features/Cargo.toml oanda-client`;
@@ -76,6 +75,11 @@ even when the wire format is unchanged.
    cargo deny --manifest-path tests/decimal-features/Cargo.toml check
    cargo audit
    cargo audit --file tests/decimal-features/Cargo.lock
+   cargo package --locked
+   version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+   cargo test --locked --all-features --manifest-path "target/package/oanda-client-$version/Cargo.toml" --target-dir target
+   gitleaks git --no-banner --redact --log-opts="--all" .
+   gitleaks dir --no-banner --redact "target/package/oanda-client-$version"
    cargo publish --dry-run --locked
    ```
 
@@ -88,9 +92,11 @@ even when the wire format is unchanged.
    from the branch; any later commit requires the gates and archive checks
    to be rerun.
 
-The `Release readiness` workflow (manual dispatch on `main`, with the
-expected version as its input) reruns the same gates plus the registry dry
-run against the merged commit; use it as the post-merge confirmation.
+Run the manual `Release readiness` workflow on `main` with the expected
+version to repeat the build, tests, package checks and registry dry run
+on the merged commit. It runs neither Gitleaks scan. Normal CI scans Git
+history. Run both local scans above, including the unpacked crate scan,
+on the exact commit you intend to publish.
 
 ## Publish after merge
 

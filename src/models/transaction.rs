@@ -491,9 +491,13 @@ pub struct MarketOrderRejectTransaction {
     #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
     #[serde(serialize_with = "serialize_market_order_reject_transaction_type")]
     pub r#type: Option<TransactionType>,
-    /// The Market Order’s Instrument.
-    #[serde(rename = "instrument")]
-    pub instrument: InstrumentName,
+    /// The instrument if stated. A rejected trade close can identify only the requested trade.
+    #[serde(
+        rename = "instrument",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub instrument: Option<InstrumentName>,
     /// The quantity requested to be filled by the Market Order. A positive number of units results in a long
     /// Order, and a negative number of units results in a short Order.
     ///
@@ -3286,6 +3290,20 @@ pub struct DailyFinancingTransaction {
         skip_serializing_if = "Option::is_none"
     )]
     pub position_financings: Option<Vec<PositionFinancing>>,
+    /// The `baseHomeConversionCost` reported by OANDA Practice for the Account's daily financing, when supplied.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub base_home_conversion_cost: Option<Decimal>,
+    /// The `homeConversionCost` reported by OANDA Practice for the Account's daily financing, when supplied.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub home_conversion_cost: Option<Decimal>,
 }
 
 /// A `DividendAdjustment` Transaction is created administratively to pay or collect dividend adjustment
@@ -3366,6 +3384,13 @@ pub struct DividendAdjustmentTransaction {
         skip_serializing_if = "Option::is_none"
     )]
     pub open_trade_dividend_adjustments: Option<Vec<OpenTradeDividendAdjustment>>,
+    /// The `homeConversionCost` reported by OANDA Practice for this dividend adjustment, when supplied.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub home_conversion_cost: Option<Decimal>,
 }
 
 /// A `ResetResettablePLTransaction` represents the resetting of the Account’s resettable PL counters.
@@ -3925,6 +3950,13 @@ pub struct OpenTradeDividendAdjustment {
     )]
     #[serde(with = "crate::decimal_wire::optional")]
     pub quote_dividend_adjustment: Option<Decimal>,
+    /// The `homeConversionCost` reported by OANDA Practice for this Trade's dividend adjustment, when supplied.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub home_conversion_cost: Option<Decimal>,
 }
 
 /// A `ClientExtensions` object allows a client to attach a clientID, tag and comment to Orders and Trades in
@@ -4493,6 +4525,20 @@ pub struct OpenTradeFinancing {
     )]
     #[serde(with = "crate::decimal_wire::optional")]
     pub financing_rate: Option<Decimal>,
+    /// The `baseHomeConversionCost` reported by OANDA Practice for this Trade's financing, when supplied.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub base_home_conversion_cost: Option<Decimal>,
+    /// The `homeConversionCost` reported by OANDA Practice for this Trade's financing, when supplied.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub home_conversion_cost: Option<Decimal>,
 }
 
 /// `OpenTradeFinancing` is used to pay/collect daily financing charge for a Position within an Account
@@ -4547,6 +4593,20 @@ pub struct PositionFinancing {
         skip_serializing_if = "Option::is_none"
     )]
     pub account_financing_mode: Option<AccountFinancingMode>,
+    /// The `baseHomeConversionCost` reported by OANDA Practice for this Position's financing, when supplied.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub base_home_conversion_cost: Option<Decimal>,
+    /// The `homeConversionCost` reported by OANDA Practice for this Position's financing, when supplied.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub home_conversion_cost: Option<Decimal>,
 }
 
 provider_enum! {

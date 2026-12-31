@@ -62,7 +62,10 @@ fn transaction_id(id: &str) -> TransactionID {
 /// Asserts the reject of the flat long side, field by field from the fixture.
 fn assert_flat_side_reject(reject: &MarketOrderRejectTransaction) {
     assert_eq!(reject.id.as_ref().map(TransactionID::as_str), Some("44"));
-    assert_eq!(reject.instrument.as_str(), "EUR_USD");
+    assert_eq!(
+        reject.instrument.as_ref().map(InstrumentName::as_str),
+        Some("EUR_USD")
+    );
     assert_eq!(reject.units, None);
     assert_eq!(reject.time_in_force, TimeInForce::Fok);
     assert_eq!(reject.position_fill, OrderPositionFill::ReduceOnly);
@@ -405,4 +408,26 @@ async fn close_position_rejection_decodes_the_flat_side_reject() {
         );
         task.await.expect("server");
     }
+}
+
+#[test]
+fn a_rejected_trade_close_can_name_only_the_trade_without_an_instrument() {
+    let wire = json!({
+        "type": "MARKET_ORDER_REJECT",
+        "id": "45",
+        "timeInForce": "FOK",
+        "positionFill": "REDUCE_ONLY",
+        "reason": "TRADE_CLOSE",
+        "tradeClose": {"tradeID": "7", "units": "ALL"},
+        "rejectReason": "TRADE_DOESNT_EXIST"
+    });
+    let decoded: Transaction = serde_json::from_value(wire.clone()).expect("trade close refusal");
+    assert_eq!(
+        serde_json::to_value(&decoded).expect("encode refusal"),
+        wire
+    );
+    assert!(
+        matches!(decoded, Transaction::MarketOrderRejectTransaction(reject)
+        if reject.trade_close.as_ref().and_then(|close| close.trade_id.as_ref()).map(TradeID::as_str) == Some("7"))
+    );
 }

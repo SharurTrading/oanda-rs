@@ -133,53 +133,80 @@ impl Admission {
             .map_err(|_| Error::Invariant("rate lock poisoned"))
     }
 
-    pub(crate) async fn admit(&self, mutation: bool, exit: bool) -> Result<()> {
+    fn admit_or_wait(&self, exit: bool) -> Result<Option<Duration>> {
+        let mut rate = self
+            .inner
+            .rate
+            .lock()
+            .map_err(|_| Error::Invariant("rate lock poisoned"))?;
+        let capacity = if exit {
+            REQUESTS_PER_SECOND
+        } else {
+            REQUESTS_PER_SECOND - rate.exit_reserve
+        };
+        let now = Instant::now();
+        while rate
+            .admitted
+            .front()
+            .is_some_and(|at| now.duration_since(*at) >= ADMISSION_WINDOW)
+        {
+            rate.admitted.pop_front();
+        }
+        let wait = if let Some(until) = rate.cooldown_until.filter(|until| *until > now) {
+            until.duration_since(now)
+        } else if u32::try_from(rate.admitted.len())
+            .map_err(|_| Error::Invariant("rate admission count exceeds u32"))?
+            < capacity
+        {
+            rate.admitted.push_back(now);
+            return Ok(None);
+        } else {
+            let oldest = rate
+                .admitted
+                .front()
+                .ok_or(Error::Invariant("full rate window has no admission"))?;
+            ADMISSION_WINDOW.saturating_sub(now.duration_since(*oldest))
+        };
+        Ok(Some(wait))
+    }
+
+    pub(crate) fn admit_mutation(&self, exit: bool) -> Result<()> {
+        match self.admit_or_wait(exit)? {
+            None => Ok(()),
+            Some(_) => Err(Error::RateLimited),
+        }
+    }
+
+    pub(crate) async fn admit_read(&self) -> Result<()> {
         loop {
             let changed = self.inner.policy_changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            let wait = {
-                let mut rate = self
-                    .inner
-                    .rate
-                    .lock()
-                    .map_err(|_| Error::Invariant("rate lock poisoned"))?;
-                let capacity = if exit {
-                    REQUESTS_PER_SECOND
-                } else {
-                    REQUESTS_PER_SECOND - rate.exit_reserve
-                };
-                let now = Instant::now();
-                while rate
-                    .admitted
-                    .front()
-                    .is_some_and(|at| now.duration_since(*at) >= ADMISSION_WINDOW)
-                {
-                    rate.admitted.pop_front();
-                }
-                if let Some(until) = rate.cooldown_until.filter(|until| *until > now) {
-                    until.duration_since(now)
-                } else if u32::try_from(rate.admitted.len())
-                    .map_err(|_| Error::Invariant("rate admission count exceeds u32"))?
-                    < capacity
-                {
-                    rate.admitted.push_back(now);
-                    return Ok(());
-                } else {
-                    let oldest = rate
-                        .admitted
-                        .front()
-                        .ok_or(Error::Invariant("full rate window has no admission"))?;
-                    ADMISSION_WINDOW.saturating_sub(now.duration_since(*oldest))
-                }
+            let Some(wait) = self.admit_or_wait(false)? else {
+                return Ok(());
             };
-            if mutation {
-                return Err(Error::RateLimited);
-            }
             tokio::select! {
                 () = &mut changed => {},
                 () = tokio::time::sleep(wait) => {},
             }
+        }
+    }
+
+    pub(crate) async fn admit_stream(&self) -> Result<StreamLease> {
+        loop {
+            let until = {
+                let rate = self
+                    .inner
+                    .rate
+                    .lock()
+                    .map_err(|_| Error::Invariant("rate lock poisoned"))?;
+                let Some(until) = rate.cooldown_until.filter(|until| *until > Instant::now())
+                else {
+                    return self.lease_stream();
+                };
+                until
+            };
+            tokio::time::sleep_until(until).await;
         }
     }
 
@@ -654,39 +681,33 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn shared_rate_and_cooldown_keep_exit_reserve_spent_across_clones() {
         let owner = Admission::with_exit_reserve(119).expect("reserve");
-        owner.admit(true, false).await.expect("ordinary capacity");
+        owner.admit_mutation(false).expect("ordinary capacity");
         assert!(matches!(
-            owner.clone().admit(true, false).await,
+            owner.clone().admit_mutation(false),
             Err(Error::RateLimited)
         ));
-        owner
-            .admit(true, true)
-            .await
-            .expect("reserved exit capacity");
+        owner.admit_mutation(true).expect("reserved exit capacity");
         for _ in 0..118 {
-            owner
-                .admit(true, true)
-                .await
-                .expect("remaining exit capacity");
+            owner.admit_mutation(true).expect("remaining exit capacity");
         }
         owner.set_exit_reserve(0).expect("release reserve");
         assert!(matches!(
-            owner.admit(true, false).await,
+            owner.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         owner
             .install_cooldown(Duration::from_secs(2))
             .expect("install cooldown");
         assert!(matches!(
-            owner.clone().admit(true, true).await,
+            owner.clone().admit_mutation(true),
             Err(Error::RateLimited)
         ));
         assert!(matches!(
-            owner.admit(true, false).await,
+            owner.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         tokio::time::advance(Duration::from_secs(2)).await;
-        owner.admit(true, false).await.expect("cooldown expired");
+        owner.admit_mutation(false).expect("cooldown expired");
     }
 
     #[tokio::test(start_paused = true)]
@@ -695,12 +716,11 @@ mod tests {
         for _ in 0..120 {
             owner
                 .clone()
-                .admit(true, false)
-                .await
+                .admit_mutation(false)
                 .expect("documented REST capacity");
         }
         assert!(matches!(
-            owner.admit(true, false).await,
+            owner.admit_mutation(false),
             Err(Error::RateLimited)
         ));
     }
@@ -708,39 +728,39 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn rolling_window_does_not_refill_a_late_burst_at_the_first_requests_expiry() {
         let owner = Admission::new();
-        owner.admit(true, false).await.expect("first request");
+        owner.admit_mutation(false).expect("first request");
         tokio::time::advance(Duration::from_millis(999)).await;
         for _ in 0..119 {
-            owner.admit(true, false).await.expect("late burst");
+            owner.admit_mutation(false).expect("late burst");
         }
         tokio::time::advance(Duration::from_millis(1)).await;
-        owner.admit(true, false).await.expect("one expired request");
+        owner.admit_mutation(false).expect("one expired request");
         assert!(matches!(
-            owner.admit(true, false).await,
+            owner.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         tokio::time::advance(Duration::from_millis(998)).await;
         assert!(matches!(
-            owner.admit(true, false).await,
+            owner.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         tokio::time::advance(Duration::from_millis(1)).await;
-        owner.admit(true, false).await.expect("late burst expired");
+        owner.admit_mutation(false).expect("late burst expired");
     }
 
     #[tokio::test(start_paused = true)]
     async fn reserve_of_one_hundred_nineteen_leaves_one_ordinary_request_and_all_exits() {
         let owner = Admission::with_exit_reserve(119).expect("largest valid reserve");
-        owner.admit(true, false).await.expect("ordinary request");
+        owner.admit_mutation(false).expect("ordinary request");
         assert!(matches!(
-            owner.admit(true, false).await,
+            owner.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         for _ in 0..119 {
-            owner.admit(true, true).await.expect("reserved exit");
+            owner.admit_mutation(true).expect("reserved exit");
         }
         assert!(matches!(
-            owner.admit(true, true).await,
+            owner.admit_mutation(true),
             Err(Error::RateLimited)
         ));
         assert!(matches!(

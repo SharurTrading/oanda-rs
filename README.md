@@ -249,8 +249,10 @@ environment variables set, run `cargo run --example practice_account`. Select
   in place. Use `acknowledge_reconciliation` only when you can exclude concurrent mutations.
 - Pricing and transaction streams use HTTP/1.1, including when a consumer enables HTTP/2
   on reqwest through Cargo feature unification. REST protocol negotiation is independent.
-  The streams are incremental and newline-delimited, with typed heartbeats. Records are bounded individually by a local hostile-input limit of 1 MiB, and the
-  buffered backlog by a local cap of 16 MiB that ends the generation explicitly rather than evicting
+  Streams deliver newline-delimited records and typed heartbeats. Cancelling a pending
+  read preserves its 30-second silence deadline. The 1 MiB record limit excludes the
+  LF or CRLF delimiter even when it spans reads. The SDK limits the
+  buffered backlog to 16 MiB and ends the generation on overflow rather than evicting
   records already accepted. HTTP chunk segmentation is a transport read, not a provider record
   boundary, so a large chunk carrying many valid records is processed in order rather than
   rejected, and buffered records are never evicted for a slow caller. A malformed complete newline-delimited record yields
@@ -346,7 +348,7 @@ documented limit; a caller can choose additional pacing when following that reco
 | `cancel_order`, `close_trade`, `close_position` | Can consume reserved request capacity |
 | Reads, placement, replacement, account configuration and other REST mutations | Ordinary capacity |
 | All REST requests | Same aggregate window and provider cooldown across clients sharing an owner |
-| Stream starts | Independent of the REST window; require an active stream lease and connector admission |
+| Stream starts | Wait for the shared 429 cooldown before taking a stream lease and requesting connector admission. Use no REST capacity. |
 
 For example, a wrapper can pass its chosen reserve when constructing its shared client:
 
@@ -428,6 +430,7 @@ prevent every possible HTTP 429. The caller remains responsible for coordinating
 and traffic on the same egress address.
 
 > [!IMPORTANT]
+> Account fences and in-flight checks refuse ordinary mutations before charging capacity.
 > This is finite shared capacity, not an exclusive or unlimited Flatten allowance. Provider
 > cooldown, the aggregate limit and connector pacing still apply to exits. A mutation refused by local request-budget admission returns
 > `Error::RateLimited` immediately without a wire attempt. An admitted mutation may wait for

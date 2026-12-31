@@ -18,10 +18,19 @@ See [Upgrading from 5.x](https://github.com/SharurTrading/oanda-rs#upgrading-fro
   carries `Supplied<Box<R>>`. Only a decoded body allocates space for the rejection model.
   The endpoint signatures still return `OperationError<R>`.
 - Keep OANDA's `RequestID` in `ResponseDiagnostics` on REST and stream refusals, rate limits,
-  redirects and ambiguous mutations. A malformed body, read failure after headers, size limit
-  or unusable pagination link on a REST read now returns `OperationError::ResponseUnreadable`
-  with HTTP status, diagnostics and the original typed cause. This changes which variant to
-  match. A mutation whose success body cannot be decoded remains ambiguous.
+  redirects and ambiguous mutations. REST reads return `OperationError::ResponseUnreadable`
+  with status, diagnostics and cause for failed body reads outside definitive rejections,
+  invalid success bodies and readable but unusable next links. A truncated definitive
+  rejection remains `RejectedUnreadable`. Invalid rejection JSON remains `Rejected` with
+  an `Undecoded` body. A non-text Link header leaves pagination `Undecoded`.
+- Validate next links against the same rules as `fetch_page`, including fragments and
+  userinfo. An accepted mutation retains its body with `Undecoded` pagination. An
+  undecodable mutation success body still leaves the outcome ambiguous.
+- Preserve REST capacity when an account fence or in-flight mutation blocks a request.
+  HTTP 429 on either transport starts a shared cooldown before any response body read.
+  Stream starts wait for expiry without consuming REST capacity or a stream slot.
+- Keep the stream silence deadline across cancelled reads. Accept a 1 MiB record when
+  its CRLF delimiter is split across HTTP reads.
 - Refuse the exact transaction route names `idrange`, `sinceid` and `stream` in
   `transaction_details` before sending. Exhaustive matches on `InvalidIdKind` must also cover
   `ReservedTransactionRoute`.

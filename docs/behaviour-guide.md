@@ -69,9 +69,12 @@ How the SDK enforces them (SDK):
   nothing. If several processes use one IP address, you must coordinate them.
 - A read waits for capacity. A mutation that cannot be admitted at once fails with
   `Error::RateLimited` and is never sent. A 21st stream also fails with `RateLimited`.
-- After a 429 the SDK pauses every request sharing the owner for `Retry-After` (1 second
-  when absent, 60 seconds at most) and returns `Error::ProviderRateLimited`, which carries
-  no delay, only the response `diagnostics`. Nothing is retried.
+- A REST or stream-open 429 returns `Error::ProviderRateLimited` with response diagnostics
+  without reading the body. For the shared `Retry-After` interval (1 second by default,
+  at most 60 seconds), reads and new stream starts wait and mutations fail immediately.
+  Existing streams continue. The client never retries the refused request.
+- An ordinary mutation refused by the account fence or an in-flight mutation leaves
+  the entire remaining request budget available.
 - Streams do not use REST capacity. Reusing an open connection does not count as a new
   connection; a started connection attempt that fails or is cancelled is still counted.
 
@@ -97,9 +100,9 @@ Pricing and transaction streams are long HTTP/1.1 responses with one JSON record
 | Behaviour | Source |
 | --- | --- |
 | Both streams send a heartbeat every 5 seconds | Docs |
-| If no data arrives for 30 seconds, the SDK ends the stream with a transport error | SDK |
+| A pending read ends the stream with a transport error after 30 seconds of silence. Cancelling and resuming the read preserves the deadline | SDK |
 | A complete malformed record yields `StreamRecordLoss`. Later records remain available in order. The caller owns recovery from the gap | SDK |
-| An oversized record (over 1 MiB), a backlog over 16 MiB, end of file or any read error ends the stream. The SDK never reconnects or skips ahead | SDK |
+| An oversized record (over 1 MiB excluding LF or CRLF), a backlog over 16 MiB, end of file or any read error ends the stream. The SDK never reconnects or skips ahead | SDK |
 | Each `HttpStream` is one "generation". After it ends you open a new one and treat the time between as a gap | SDK |
 | The SDK bounds the connection attempt, but not the wait for the response headers. Put your own deadline around `stream_pricing` and `stream_transactions` | SDK |
 | Some stream opens waited about 21 to 23 seconds and then got HTTP 520. Others opened in under 2.5 seconds. One slow transaction-stream open still succeeded after 23 seconds. In one run three transaction-stream opens in a row returned HTTP 520, and a slow open took up to about 30 seconds to fail; later runs succeeded. The cause is not known | Seen |

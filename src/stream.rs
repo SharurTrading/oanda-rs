@@ -87,8 +87,10 @@ impl<E> Buffered<E> {
                 .iter()
                 .position(|byte| *byte == b'\n')
             else {
-                return (self.bytes.len() - self.start > MAX_RECORD_BYTES)
-                    .then_some(Err(Error::ResponseTooLarge));
+                // The next read can complete a split CRLF. Keep the CR until then.
+                let partial = &self.bytes[self.start..];
+                let body = partial.strip_suffix(b"\r").unwrap_or(partial);
+                return (body.len() > MAX_RECORD_BYTES).then_some(Err(Error::ResponseTooLarge));
             };
             let newline = self.start + offset;
             let end = if newline > self.start && self.bytes[newline - 1] == b'\r' {
@@ -227,6 +229,7 @@ pub struct HttpStream<E> {
     response: Option<Response>,
     buffered: Buffered<E>,
     ended: bool,
+    read_deadline: Option<tokio::time::Instant>,
     lease: Option<StreamLease>,
 }
 
@@ -270,6 +273,10 @@ impl<E> HttpStream<E> {
     ///
     /// `StreamRecordLoss` consumes only its complete newline-delimited record;
     /// later records remain available. All other errors end the generation.
+    ///
+    /// Cancelling a pending read preserves its buffered bytes and 30-second
+    /// silence deadline. Time between delivered events and the caller's next
+    /// read does not count toward that deadline.
     pub async fn next_event(&mut self) -> Option<Result<E>> {
         if self.ended {
             return None;
@@ -286,7 +293,12 @@ impl<E> HttpStream<E> {
                 self.fail();
                 return None;
             };
-            match tokio::time::timeout(HEARTBEAT_TIMEOUT, response.chunk()).await {
+            let deadline = *self
+                .read_deadline
+                .get_or_insert_with(|| tokio::time::Instant::now() + HEARTBEAT_TIMEOUT);
+            let chunk = tokio::time::timeout_at(deadline, response.chunk()).await;
+            self.read_deadline = None;
+            match chunk {
                 Err(_) => {
                     self.fail();
                     return Some(Err(Error::Transport(
@@ -337,7 +349,7 @@ impl Client {
             })
             .transpose()?;
         let url = Self::build_url(&self.inner.stream, path, query.as_ref())?;
-        let lease = self.inner.admission.lease_stream()?;
+        let lease = self.inner.admission.admit_stream().await?;
         let response = self
             .inner
             .stream_http
@@ -359,6 +371,9 @@ impl Client {
             let status = response.status().as_u16();
             let diagnostics =
                 Box::new(crate::ResponseDiagnostics::from_headers(response.headers()));
+            if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                return Err(self.provider_rate_limited(response.headers(), diagnostics));
+            }
             let body = received
                 .read(response, self.inner.max_body)
                 .await
@@ -399,6 +414,7 @@ impl Client {
                 capture: recording.map(RecordCapture::new),
             },
             ended: false,
+            read_deadline: None,
             lease: Some(lease),
         })
     }
@@ -519,6 +535,7 @@ mod tests {
                 capture: None,
             },
             ended: false,
+            read_deadline: None,
             lease: None,
         }
     }
@@ -739,6 +756,50 @@ mod tests {
         (stream, payloads)
     }
 
+    #[test]
+    fn a_split_crlf_after_a_full_record_preserves_the_record_and_its_suffix() {
+        let mut body = heartbeat(7).trim_end().to_owned();
+        body.extend(std::iter::repeat_n(' ', MAX_RECORD_BYTES - body.len()));
+        let (mut stream, payloads) = capturing(format!("{body}\r"));
+        assert!(stream.buffered.next().is_none());
+        stream
+            .buffered
+            .bytes
+            .extend_from_slice(format!("\n{}", heartbeat(8)).as_bytes());
+        let mut prefix = stream.close();
+        assert_eq!(transaction_id(prefix.next().expect("full record")), "7");
+        assert_eq!(transaction_id(prefix.next().expect("suffix")), "8");
+        assert!(prefix.next().is_none());
+        assert_eq!(
+            captured(payloads),
+            [
+                (0, "complete", body),
+                (1, "complete", heartbeat(8).trim_end().to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pending_cr_is_only_a_delimiter_when_followed_by_lf() {
+        let pending = format!("{}\r", "x".repeat(MAX_RECORD_BYTES));
+        let (stream, _) = capturing(pending.clone());
+        assert!(matches!(
+            stream.close().next(),
+            Some(Err(Error::IncompleteStreamRecord { bytes })) if bytes == MAX_RECORD_BYTES + 1
+        ));
+        let (mut stream, payloads) = capturing(pending);
+        assert!(stream.buffered.next().is_none());
+        stream.buffered.bytes.extend_from_slice(b"X\n");
+        assert!(matches!(
+            stream.close().next(),
+            Some(Err(Error::ResponseTooLarge))
+        ));
+        assert_eq!(
+            captured(payloads),
+            [(0, "too large", "x".repeat(MAX_RECORD_BYTES))]
+        );
+    }
+
     fn arrived() -> (String, Vec<(u64, &'static str, String)>) {
         let expected = vec![
             (0, "complete", heartbeat(1).trim_end().to_owned()),
@@ -846,6 +907,60 @@ mod tests {
             .await
             .expect("owned HTTP peer did not close")
             .expect("loopback server task");
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_read_does_not_restart_the_silence_deadline() {
+        let tail = r#"{"type":"#;
+        let server =
+            crate::test_support::held_stream(format!("{}{tail}", heartbeat(7)).as_bytes()).await;
+        let (client, payloads) = crate::test_support::fixture_client(server.url.clone())
+            .with_payload_capture(4096)
+            .expect("capture");
+        let account = AccountID::new("101-001-1-001").expect("fixture account");
+        let mut stream = client.stream_transactions(&account).await.expect("stream");
+        assert_eq!(
+            transaction_id(stream.next_event().await.expect("first record")),
+            "7"
+        );
+        tokio::time::timeout(Duration::from_secs(5), preload(&mut stream, tail.len()))
+            .await
+            .expect("finite HTTP prefix");
+        let owner = &client.inner.admission;
+        let _siblings: Vec<_> = (0..19)
+            .map(|_| owner.lease_stream().expect("sibling slot"))
+            .collect();
+        assert!(matches!(owner.lease_stream(), Err(Error::RateLimited)));
+
+        tokio::time::pause();
+        // Time spent processing the previous event is outside the pending read.
+        tokio::time::advance(Duration::from_secs(45)).await;
+        let start = tokio::time::Instant::now();
+        assert!(
+            tokio::time::timeout(Duration::from_secs(20), stream.next_event())
+                .await
+                .is_err()
+        );
+        let gap = tokio::time::timeout(Duration::from_secs(15), stream.next_event())
+            .await
+            .expect("the original deadline survives cancellation");
+        assert!(
+            matches!(gap, Some(Err(Error::Transport(message))) if message.contains("timed out"))
+        );
+        assert!((Duration::from_secs(30)..Duration::from_secs(31)).contains(&start.elapsed()));
+        assert!(stream.next_event().await.is_none());
+        assert_eq!(
+            captured(payloads),
+            [
+                (0, "complete", heartbeat(7).trim_end().to_owned()),
+                (1, "interrupted", tail.to_owned()),
+            ]
+        );
+        tokio::time::resume();
+        let _reused = owner
+            .lease_stream()
+            .expect("slot released before stream drop");
+        peer_closed(server).await;
     }
 
     #[tokio::test]
@@ -1088,6 +1203,7 @@ mod tests {
                 capture: None,
             },
             ended: false,
+            read_deadline: None,
             lease: None,
         };
         assert!(matches!(

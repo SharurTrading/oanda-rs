@@ -18,6 +18,9 @@ pub enum InvalidIdKind {
     /// evidence. An operation refuses one before building a request whose path would name it.
     #[error("identifier is a relative path segment")]
     DotSegment,
+    /// The transaction details path would address a different transaction endpoint.
+    #[error("identifier names a reserved transaction route")]
+    ReservedTransactionRoute,
 }
 
 /// A rejected provider identifier, retained for caller correction.
@@ -39,6 +42,17 @@ impl InvalidId {
         }
         Ok(())
     }
+
+    pub(crate) fn refuse_transaction_route(value: &str) -> Result<(), Self> {
+        if matches!(value, "idrange" | "sinceid" | "stream") {
+            return Err(Self {
+                value: value.to_owned(),
+                kind: InvalidIdKind::ReservedTransactionRoute,
+            });
+        }
+        Ok(())
+    }
+
     /// The reason the identifier was rejected.
     #[must_use]
     pub const fn kind(&self) -> InvalidIdKind {

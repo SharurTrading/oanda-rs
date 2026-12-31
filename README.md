@@ -214,6 +214,8 @@ environment variables set, run `cargo run --example practice_account`. Select
   would name one returns `Error::InvalidIdentifier` with `InvalidIdKind::DotSegment` and sends
   nothing. They are still accepted at construction, in request bodies and queries, and in
   replies, so a reply that contains one decodes and keeps its evidence.
+  `transaction_details` also refuses `idrange`, `sinceid` and `stream` with
+  `InvalidIdKind::ReservedTransactionRoute`. These names select other endpoints.
 - REST response bodies are bounded. Clients built with the same `Admission` owner share
   local rate admission and provider cooldown, which honours both `Retry-After` forms RFC
   9110 defines. Clones also share that owner. Requests are single-attempt; a mutation is never

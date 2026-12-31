@@ -133,6 +133,9 @@ pub struct TransactionDetailsResponse {
 impl Client {
     /// Transaction details.
     ///
+    /// The fixed route names `idrange`, `sinceid` and `stream` are refused locally
+    /// with [`crate::InvalidIdKind::ReservedTransactionRoute`].
+    ///
     /// # Errors
     ///
     /// Returns [`crate::OperationError::Client`] for invalid input, admission, transport, or
@@ -147,6 +150,7 @@ impl Client {
         crate::OperationError<crate::GenericRejection>,
     > {
         let account_id_encoded = crate::client::segment(account_id.as_str())?;
+        crate::InvalidId::refuse_transaction_route(transaction_id.as_str()).map_err(Error::from)?;
         let transaction_id_encoded = crate::client::segment(transaction_id.as_str())?;
         let path =
             format!("/v3/accounts/{account_id_encoded}/transactions/{transaction_id_encoded}");

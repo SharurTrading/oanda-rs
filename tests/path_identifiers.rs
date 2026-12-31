@@ -394,3 +394,34 @@ async fn a_mutation_reply_naming_a_dot_segment_keeps_its_evidence_and_does_not_f
         );
     }
 }
+
+#[tokio::test]
+async fn transaction_details_refuses_only_exact_reserved_route_names() {
+    let (url, mut requests, _server) = recording_rest_loopback("400 Bad Request", REJECTION).await;
+    let client = fixture_client(url);
+    let account = AccountID::new("A").expect("account");
+
+    for name in ["idrange", "sinceid", "stream"] {
+        let id = TransactionID::new(name).expect("transaction");
+        let result = client.transaction_details(&account, &id).await;
+        assert!(matches!(
+            result, Err(OperationError::Client(Error::InvalidIdentifier(refused)))
+                if refused.value() == name && refused.kind() == InvalidIdKind::ReservedTransactionRoute
+        ));
+    }
+
+    for name in ["00042", "stream1"] {
+        let id = TransactionID::new(name).expect("transaction");
+        assert_eq!(
+            Outcome::of(client.transaction_details(&account, &id).await),
+            Outcome::Sent
+        );
+    }
+    assert_eq!(
+        sent(&mut requests),
+        [
+            "GET /v3/accounts/A/transactions/00042 HTTP/1.1",
+            "GET /v3/accounts/A/transactions/stream1 HTTP/1.1",
+        ]
+    );
+}

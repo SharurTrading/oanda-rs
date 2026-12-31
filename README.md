@@ -482,7 +482,8 @@ the checker offline. See [release-note monitoring](https://github.com/SharurTrad
 for the review and baseline-update procedure.
 
 Ignored, explicitly armed **read-only Practice** probes cover representative REST queries and
-both streams:
+both streams, and a [transaction evidence report](https://github.com/SharurTrading/oanda-rs/blob/main/docs/coverage.md#transaction-evidence).
+The report reads existing history and prints counts without account values.
 
 ```sh
 OANDA_READ_ONLY_PROBE=I_ACCEPT_READ_ONLY_PRACTICE \
@@ -490,7 +491,7 @@ OANDA_TOKEN=... OANDA_ACCOUNT_ID=... \
 cargo test --features live-tests --test practice_read_only -- --ignored
 ```
 
-All three read-only Practice probes passed on 2026-09-25. A separate, temporary probe placed a
+The three original read-only Practice probes passed on 2026-09-25. The history report has synthetic verification only. A separate, temporary probe placed a
 one-unit EUR/USD limit order well below the current bid, observed a price and heartbeat on the
 pricing stream, received creation and cancellation updates on the transaction stream, and verified
 the order's final state was `CANCELLED`. The temporary probe was removed; no mutation probe runs in

@@ -288,4 +288,26 @@ heartbeats, and continued delivery after malformed records.
 
 ## Authenticated probes
 
-The ignored `live-tests` feature contains read-only Practice probes. Run them only with `OANDA_READ_ONLY_PROBE=I_ACCEPT_READ_ONLY_PRACTICE`, `OANDA_TOKEN`, and `OANDA_ACCOUNT_ID` set, using `cargo test --features live-tests --test practice_read_only -- --ignored`. All three probes passed against an authenticated Practice account on 2026-09-25. A separate, temporary one-unit Practice limit-order probe also confirmed creation, pending state, cancellation, and transaction-stream updates; its source was removed after the run. These probes are not acceptance tests for live trading and are not run in normal CI. No mutation probe remains in the repository.
+The ignored `live-tests` feature contains read-only Practice probes. Run them only with `OANDA_READ_ONLY_PROBE=I_ACCEPT_READ_ONLY_PRACTICE`, `OANDA_TOKEN`, and `OANDA_ACCOUNT_ID` set, using `cargo test --features live-tests --test practice_read_only -- --ignored`. The original three probes passed against an authenticated Practice account on 2026-09-25. A separate, temporary one-unit Practice limit-order probe also confirmed creation, pending state, cancellation, and transaction-stream updates; its source was removed after the run. These probes are not acceptance tests for live trading and are not run in normal CI. No mutation probe remains in the repository.
+
+### Transaction evidence
+
+With the same Practice credentials and acknowledgement set, run the history probe alone with
+
+```sh
+cargo test --features live-tests --test practice_read_only practice_transaction_evidence -- --ignored --nocapture
+```
+
+`OANDA_AFTER_TRANSACTION_ID` sets an exclusive numeric cursor and defaults to zero.
+The probe takes the last transaction ID from the account summary, reads older pages by ID
+range and reads the tail with `transactions_since_id`. It ignores newer activity beyond that bound.
+The probe is tested with synthetic transactions. It never submits orders.
+
+| Output | Meaning |
+| --- | --- |
+| Missing paths and decode failures | Counts by transaction type after comparing raw and re-encoded records recursively. An unreadable row does not hide later records. |
+| Conversion costs | Counts by fill reason, instrument and field path for absent, zero, nonzero or unreadable costs. Each opened, reduced or closed trade counts separately. |
+| Balance comparisons | Counts of matches, differences and unavailable comparisons against the previous stated balance. The base is `pl + financing - commission - guaranteedExecutionFee`. Each readable cost is also tried separately with both signs. |
+
+The report prints no account IDs, transaction IDs, balances, prices or amounts. A match does
+not establish a formula, especially when all observed costs are zero.

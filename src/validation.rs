@@ -79,10 +79,10 @@ mod tests {
         assert_eq!(configuration, original_configuration);
         assert_eq!(position, original_position);
         for _ in 0..crate::admission::REQUESTS_PER_SECOND {
-            client.admit(true, false).await?;
+            client.inner.admission.admit_mutation(false)?;
         }
         assert!(matches!(
-            client.admit(true, false).await,
+            client.inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         Ok(())

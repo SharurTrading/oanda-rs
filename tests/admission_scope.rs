@@ -72,6 +72,21 @@ async fn warmed_rest_connection_sends_one_hundred_twenty_requests_then_refuses_m
             .expect("new window request")
             .starts_with("GET /v3/accounts HTTP/1.1")
     );
+    let body = oanda_client::account::ConfigureAccountBody {
+        alias: Some("fixture".into()),
+        margin_rate: None,
+    };
+    client
+        .configure_account(&account(), &body)
+        .await
+        .expect("no fence or reservation after local refusal");
+    assert!(
+        requests
+            .recv()
+            .await
+            .expect("ordinary mutation")
+            .starts_with("PATCH /v3/accounts/101-001-1-001/configuration ")
+    );
     clock_guard.abort();
     rest_server.abort();
     stream_server.abort();
@@ -269,4 +284,84 @@ fn largest_exit_reserve_is_accepted_by_owner_builder_and_runtime_setter() {
             .build(),
         Err(Error::InvalidInput(_))
     ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_account_refusals_preserve_sibling_exit_capacity() {
+    let clock = keep_clock_frozen();
+    let (url, mut accepts, server) = stall_first_loopback().await;
+    let client = client(&url, "fixture", Admission::new());
+    let order = OrderSpecifier::new("7").expect("order");
+    let pending = tokio::spawn({
+        let client = client.clone();
+        let order = order.clone();
+        async move { client.cancel_order(&account(), &order, None).await }
+    });
+    let start = Instant::now();
+    assert_eq!(accepts.recv().await, Some(start));
+    let body = oanda_client::account::ConfigureAccountBody {
+        alias: Some("fixture".into()),
+        margin_rate: None,
+    };
+    for _ in 0..119 {
+        assert!(matches!(
+            client.configure_account(&account(), &body).await,
+            Err(OperationError::Client(Error::MutationInFlight { .. }))
+        ));
+    }
+    pending.abort();
+    assert!(pending.await.expect_err("cancelled send").is_cancelled());
+    for _ in 0..119 {
+        assert!(matches!(
+            client.configure_account(&account(), &body).await,
+            Err(OperationError::Client(Error::ReconciliationRequired { .. }))
+        ));
+    }
+    let sibling = AccountID::new("sibling").expect("account");
+    client
+        .cancel_order(&sibling, &order, None)
+        .await
+        .expect("sibling exit");
+    assert_eq!(accepts.recv().await, Some(start));
+    assert_eq!(Instant::now(), start);
+    assert!(matches!(
+        client.configure_account(&account(), &body).await,
+        Err(OperationError::Client(Error::ReconciliationRequired { .. }))
+    ));
+    clock.abort();
+    server.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_rest_cooldown_delays_only_streams_sharing_its_owner() {
+    let clock = keep_clock_frozen();
+    let (rest, refusal) = rate_limit_loopback().await;
+    let (url, mut accepts, server) = loopback().await;
+    let owner = Admission::new();
+    let first = client(&rest, "first", owner.clone());
+    let shared = client(&url, "second", owner);
+    let independent = client(&url, "independent", Admission::new());
+    let start = Instant::now();
+    assert!(matches!(
+        first.list_accounts().await,
+        Err(OperationError::Client(Error::ProviderRateLimited { .. }))
+    ));
+    refusal.await.expect("refusal");
+    let id = account();
+    let opening = shared.stream_transactions(&id);
+    tokio::pin!(opening);
+    assert!(futures_util::poll!(opening.as_mut()).is_pending());
+    let _independent = independent
+        .stream_transactions(&id)
+        .await
+        .expect("independent stream");
+    assert_eq!(accepts.recv().await, Some(start));
+    tokio::time::advance(Duration::from_millis(1999)).await;
+    assert!(futures_util::poll!(opening.as_mut()).is_pending());
+    assert!(accepts.try_recv().is_err());
+    tokio::time::advance(Duration::from_millis(1)).await;
+    let _shared = opening.await.expect("stream at expiry");
+    assert_eq!(accepts.recv().await, Some(start + Duration::from_secs(2)));
+    clock.abort();
+    server.abort();
 }

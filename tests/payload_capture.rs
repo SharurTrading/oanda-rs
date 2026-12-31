@@ -628,14 +628,14 @@ async fn observed(mode: Mode) -> Vec<String> {
         ));
     }
     client.acknowledge_reconciliation(&id).expect("acknowledge");
-    // Redirected, accepted, rate limited, then refused by the shared cooldown.
+    let mut stream = client.stream_transactions(&id).await.expect("stream");
+    // The cooldown blocks new starts but leaves an established stream readable.
     for _ in 0..4 {
         seen.push(format!(
             "{:?}",
             client.configure_account(&id, &alias()).await
         ));
     }
-    let mut stream = client.stream_transactions(&id).await.expect("stream");
     while let Some(event) = stream.next_event().await {
         seen.push(format!("{event:?}"));
     }
@@ -695,4 +695,55 @@ fn results_errors_fences_and_requests_are_the_same_with_and_without_capture() {
             assert_eq!(observed(mode).await, off, "{mode:?}");
         }
     });
+}
+
+#[tokio::test]
+async fn a_stream_429_blocks_sibling_mutations_without_waiting_for_the_body() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let url = Url::parse(&format!(
+        "http://{}/",
+        listener.local_addr().expect("address")
+    ))
+    .expect("URL");
+    let task = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        read_request(&mut socket, &mut Vec::new())
+            .await
+            .expect("request");
+        socket.write_all(b"HTTP/1.1 429 Too Many Requests\r\nRequestID: stream-429\r\nRetry-After: 30\r\nContent-Length: 2\r\n\r\n").await.expect("headers");
+        std::future::pending::<()>().await;
+    });
+    let owner = oanda_client::Admission::new();
+    let client = support::fixture_client_with(&url, "first", owner.clone());
+    let sibling = support::fixture_client_with(&url, "second", owner);
+    let (capturing, mut payloads) = client.with_payload_capture(LARGE).expect("capture");
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        capturing.stream_transactions(&account()),
+    )
+    .await
+    .expect("headers suffice");
+    let Err(Error::ProviderRateLimited { diagnostics }) = result else {
+        panic!("expected a stream rate refusal")
+    };
+    assert_eq!(
+        diagnostics
+            .request_id
+            .decoded()
+            .expect("request ID")
+            .as_str(),
+        "stream-429"
+    );
+    let payload = next(&mut payloads);
+    assert_eq!(payload.status(), 429);
+    assert_eq!(payload.request_id(), &diagnostics.request_id);
+    assert_eq!(payload.completeness(), PayloadCompleteness::NotRead);
+    assert_eq!(payload.body(), b"");
+    for handle in [client, sibling] {
+        assert!(matches!(
+            handle.configure_account(&account(), &alias()).await,
+            Err(OperationError::Client(Error::RateLimited))
+        ));
+    }
+    task.abort();
 }

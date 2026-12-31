@@ -206,6 +206,10 @@ environment variables set, run `cargo run --example practice_account`. Select
   Required and optional financial fields reject nonrepresentable coefficient/scale values
   during deserialization rather than rounding them. Text that is not a plain decimal number,
   such as `1_2` or `1e-+2`, is refused rather than reinterpreted.
+  The recursive parser receives at most 35 bytes for 29 coefficient digits, a sign, a point
+  and a signed two-digit exponent. Longer spellings can still decode when removing leading zeros
+  from the integer or exponent is sufficient. All fractional digits count toward the 28-place
+  scale limit, including trailing zeros.
   Requests and serialized models write them as strings with the exact digits and scale, whatever
   `rust_decimal` features the rest of the build enables.
   Provider IDs and timestamps have dedicated types. `Timestamp` accepts RFC3339 and signed Unix

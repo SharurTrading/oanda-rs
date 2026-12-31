@@ -5,6 +5,7 @@
 //! it writes exact text, and reads exact text or a JSON number.
 
 use rust_decimal::Decimal;
+use std::borrow::Cow;
 
 /// The wire format of a `Decimal` field.
 pub(crate) mod required {
@@ -65,21 +66,21 @@ pub(crate) mod optional {
 
 /// Parse plain decimal text exactly, refusing any other spelling and any value that would round.
 pub(crate) fn parse_exact(raw: &str) -> Result<Decimal, rust_decimal::Error> {
-    // `Decimal` skips underscores and reads a second sign in a negative exponent.
-    if !is_plain_decimal(raw) {
-        return Err("expected plain decimal text".into());
-    }
-    if let Some((coefficient, _)) = raw.split_once(['e', 'E']) {
+    let text = bounded_decimal(raw)?;
+    if let Some((coefficient, _)) = text.split_once(['e', 'E']) {
         Decimal::from_str_exact(coefficient)?;
-        Decimal::from_scientific(raw)
+        Decimal::from_scientific(&text)
     } else {
-        Decimal::from_str_exact(raw)
+        Decimal::from_str_exact(&text)
     }
 }
 
-/// Whether `raw` is an optional sign, digits with at most one point, and an optional exponent
-/// of `e` or `E`, an optional sign and digits.
-fn is_plain_decimal(raw: &str) -> bool {
+/// Bound both recursive decimal parses without changing the fractional digits or their scale.
+fn bounded_decimal(raw: &str) -> Result<Cow<'_, str>, rust_decimal::Error> {
+    // A 96-bit coefficient has at most 29 digits, plus a sign, a point and up to `e-28`.
+    const MAX_BYTES: usize = 35;
+
+    // Validate first: `Decimal` skips underscores and reads a second sign in a negative exponent.
     let (coefficient, exponent) = match raw.split_once(['e', 'E']) {
         Some((coefficient, exponent)) => (coefficient, Some(exponent)),
         None => (raw, None),
@@ -90,7 +91,35 @@ fn is_plain_decimal(raw: &str) -> bool {
         ("", digits) | (digits, "") => is_digits(digits),
         (whole, fraction) => is_digits(whole) && is_digits(fraction),
     };
-    coefficient_is_plain && exponent.is_none_or(|exponent| is_digits(strip_sign(exponent)))
+    if !coefficient_is_plain || exponent.is_some_and(|text| !is_digits(strip_sign(text))) {
+        return Err("expected plain decimal text".into());
+    }
+    let whole = whole.trim_start_matches('0');
+    if fraction.len() > 28 || whole.len() + fraction.len() > 29 {
+        return Err("decimal exceeds coefficient or scale limit".into());
+    }
+    if raw.len() <= MAX_BYTES {
+        return Ok(Cow::Borrowed(raw));
+    }
+
+    let mut text = String::with_capacity(MAX_BYTES);
+    if raw.starts_with('-') {
+        text.push('-');
+    }
+    text.push_str(if whole.is_empty() { "0" } else { whole });
+    if !fraction.is_empty() {
+        text.push('.');
+        text.push_str(fraction);
+    }
+    if let Some(exponent) = exponent {
+        let digits = strip_sign(exponent).trim_start_matches('0');
+        if digits.len() > 2 {
+            return Err("decimal exponent out of range".into());
+        }
+        text.push_str(if exponent.starts_with('-') { "e-" } else { "e" });
+        text.push_str(if digits.is_empty() { "0" } else { digits });
+    }
+    Ok(Cow::Owned(text))
 }
 
 fn strip_sign(text: &str) -> &str {

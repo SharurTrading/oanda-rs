@@ -274,6 +274,18 @@ a downloaded page locally, use `python3 tools/check_release_notes.py --html PATH
 This monitor detects published version advances; it does not detect edits within
 an existing release or unversioned changes to endpoint documentation.
 
+## Pricing stream home conversions
+
+The [pricing endpoint](https://developer.oanda.com/rest-live-v20/pricing-ep/) lists
+`includeHomeConversions` for streaming but describes only prices and heartbeats. On 2026-12-22,
+netting and hedging Practice accounts sent separate untagged `homeConversions` arrays.
+`PriceStreamEvent::HomeConversions` preserves the row order. Each row must identify its currency.
+The [pricing definitions](https://developer.oanda.com/rest-live-v20/pricing-df/) and pinned spec
+omit `unrealizedAccountGain` and `unrealizedAccountLoss`, observed as decimal strings on those
+rows. `HomeConversions` keeps both as `Option<Decimal>`.
+[Synthetic fixtures](../tests/pricing_stream.rs) exercise the snapshot, price updates,
+heartbeats, and continued delivery after malformed records.
+
 ## Authenticated probes
 
 The ignored `live-tests` feature contains read-only Practice probes. Run them only with `OANDA_READ_ONLY_PROBE=I_ACCEPT_READ_ONLY_PRACTICE`, `OANDA_TOKEN`, and `OANDA_ACCOUNT_ID` set, using `cargo test --features live-tests --test practice_read_only -- --ignored`. All three probes passed against an authenticated Practice account on 2026-09-25. A separate, temporary one-unit Practice limit-order probe also confirmed creation, pending state, cancellation, and transaction-stream updates; its source was removed after the run. These probes are not acceptance tests for live trading and are not run in normal CI. No mutation probe remains in the repository.

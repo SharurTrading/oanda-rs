@@ -158,6 +158,20 @@ pub struct HomeConversions {
     )]
     #[serde(with = "crate::decimal_wire::optional")]
     pub position_value: Option<Decimal>,
+    /// The `unrealizedAccountGain` factor when supplied by OANDA Practice.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub unrealized_account_gain: Option<Decimal>,
+    /// The `unrealizedAccountLoss` factor when supplied by OANDA Practice.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::decimal_wire::optional"
+    )]
+    pub unrealized_account_loss: Option<Decimal>,
 }
 
 /// A `PricingHeartbeat` object is injected into the Pricing stream to ensure that the HTTP connection remains

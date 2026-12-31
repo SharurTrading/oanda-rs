@@ -254,6 +254,8 @@ environment variables set, run `cargo run --example practice_account`. Select
   delivers that buffer's exact bytes to its [payload receiver](#recording-exact-payloads).
 - OANDA's [pricing stream](https://developer.oanda.com/rest-live-v20/pricing-ep/) is sampled at most
   four prices per second per instrument. It does not carry every price update.
+  With `include_home_conversions`, separate conversion records arrive as
+  `PriceStreamEvent::HomeConversions` in stream order. Avoid assuming a one-to-one pairing with prices.
 
 Read [SECURITY.md](https://github.com/SharurTrading/oanda-rs/blob/main/SECURITY.md) before handling credentials or mutations.
 

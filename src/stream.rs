@@ -6,12 +6,12 @@
 use crate::{
     AccountID, Client, Error, Operation, PayloadCompleteness, Result,
     admission::StreamLease,
-    models::{ClientPrice, PricingHeartbeat, Transaction, TransactionHeartbeat},
+    models::{ClientPrice, HomeConversions, PricingHeartbeat, Transaction, TransactionHeartbeat},
     payload::{RecordCapture, ResponseBody},
     validation::Validate,
 };
 use reqwest::Response;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// Local hostile-input bound on a single newline-delimited record.
@@ -44,6 +44,8 @@ pub enum PriceStreamEvent {
     Price(Box<ClientPrice>),
     /// A stream heartbeat.
     Heartbeat(PricingHeartbeat),
+    /// A separate set of home currency conversion factors, in provider order.
+    HomeConversions(Vec<HomeConversions>),
 }
 
 /// One event from OANDA's transaction stream.
@@ -404,6 +406,10 @@ impl Client {
 
     /// Open the sampled account pricing stream.
     ///
+    /// With `include_home_conversions` enabled, Practice sends the factors in
+    /// separate [`PriceStreamEvent::HomeConversions`] records. Each record
+    /// stands on its own, with no implied pairing to a price.
+    ///
     /// # Errors
     ///
     /// Returns an error for an account identifier that a path cannot name, an invalid query,
@@ -448,15 +454,36 @@ impl Client {
 fn decode_price(line: &[u8]) -> Result<PriceStreamEvent> {
     let value: serde_json::Value =
         serde_json::from_slice(line).map_err(|e| Error::Decode(e.to_string()))?;
-    match value.get("type").and_then(serde_json::Value::as_str) {
-        Some("PRICE") => serde_json::from_value(value)
+    match value.get("type") {
+        Some(kind) if kind == "PRICE" => serde_json::from_value(value)
             .map(Box::new)
             .map(PriceStreamEvent::Price)
             .map_err(|e| Error::Decode(e.to_string())),
-        Some("HEARTBEAT") => serde_json::from_value(value)
+        Some(kind) if kind == "HEARTBEAT" => serde_json::from_value(value)
             .map(PriceStreamEvent::Heartbeat)
             .map_err(|e| Error::Decode(e.to_string())),
-        _ => Err(Error::Decode("unknown OANDA pricing stream record".into())),
+        None => {
+            let rows = value
+                .get("homeConversions")
+                .and_then(serde_json::Value::as_array)
+                .ok_or_else(|| Error::Decode("unknown OANDA pricing stream record".into()))?;
+            let mut conversions = Vec::with_capacity(rows.len());
+            for row in rows {
+                // The untagged record needs a currency to identify each set of factors.
+                if !row
+                    .get("currency")
+                    .is_some_and(serde_json::Value::is_string)
+                {
+                    return Err(Error::Decode("missing home conversion currency".into()));
+                }
+                conversions.push(
+                    HomeConversions::deserialize(row)
+                        .map_err(|error| Error::Decode(error.to_string()))?,
+                );
+            }
+            Ok(PriceStreamEvent::HomeConversions(conversions))
+        }
+        Some(_) => Err(Error::Decode("unknown OANDA pricing stream record".into())),
     }
 }
 
@@ -592,7 +619,9 @@ mod tests {
                     "1.229900"
                 );
             }
-            PriceStreamEvent::Heartbeat(_) => panic!("fixture is a price"),
+            PriceStreamEvent::Heartbeat(_) | PriceStreamEvent::HomeConversions(_) => {
+                panic!("fixture is a price")
+            }
         }
         assert!(buffered.next().is_none());
     }

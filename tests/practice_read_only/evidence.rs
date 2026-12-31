@@ -75,7 +75,11 @@ pub(super) async fn read(
         // One bad row can prevent decoding the entire typed response.
         if !matches!(
             result,
-            Ok(()) | Err(OperationError::Client(Error::Decode(_)))
+            Ok(())
+                | Err(OperationError::ResponseUnreadable {
+                    source: Error::Decode(_),
+                    ..
+                })
         ) {
             return Err("Practice history read failed");
         }

@@ -425,6 +425,11 @@ impl Client {
         if definitive_rejection && let Some(ref mut guard) = guard {
             guard.disarm();
         }
+        let unreadable = |source| OperationError::ResponseUnreadable {
+            status: status.as_u16(),
+            diagnostics: diagnostics.clone(),
+            source,
+        };
         let bytes = received
             .read(response, self.inner.max_body)
             .await
@@ -443,31 +448,29 @@ impl Client {
                         diagnostics: diagnostics.clone(),
                     })
                 } else {
-                    OperationError::Client(error)
+                    unreadable(error)
                 }
             })?;
         if status.is_success() {
             let value = serde_json::from_slice(bytes).map_err(|e| match mutation_account {
-                Some(account) => Error::AmbiguousMutation {
+                Some(account) => OperationError::Client(Error::AmbiguousMutation {
                     account: account.clone(),
                     status: Some(status.as_u16()),
                     diagnostics: diagnostics.clone(),
-                },
-                None => Error::Decode(e.to_string()),
+                }),
+                None => unreadable(Error::Decode(e.to_string())),
             })?;
-            if let Some(ref mut guard) = guard {
+            // Pagination cannot invalidate a successfully decoded mutation.
+            let next_page = if let Some(ref mut guard) = guard {
                 guard.disarm();
-            }
+                next_page.unwrap_or(Supplied::Undecoded)
+            } else {
+                next_page.map_err(unreadable)?
+            };
             return Ok(ApiResponse {
                 body: value,
                 request_id: diagnostics.request_id,
-                // Pagination does not determine a successfully decoded mutation outcome.
-                // Refuse to expose an unsafe link while preserving the accepted result.
-                next_page: if mutation_account.is_some() {
-                    next_page.unwrap_or(Supplied::Undecoded)
-                } else {
-                    next_page?
-                },
+                next_page,
             });
         }
         if let Some(account) = mutation_account

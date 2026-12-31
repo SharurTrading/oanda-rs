@@ -74,6 +74,17 @@ pub enum OperationError<R> {
     /// Client-side, transport, decoding, or ambiguous outcome.
     #[error(transparent)]
     Client(#[from] Error),
+    /// A read response failed body transport, size, decoding, or pagination checks.
+    #[error("unreadable OANDA response with HTTP {status}: {source}")]
+    ResponseUnreadable {
+        /// HTTP status received before the failure.
+        status: u16,
+        /// Request identity and diagnostic headers observed on the response.
+        diagnostics: Box<crate::ResponseDiagnostics>,
+        /// The local failure while processing this answer.
+        #[source]
+        source: Error,
+    },
     /// A definitive rejection whose body could not be read within local transport limits.
     ///
     /// The observed status remains authoritative and the account is not fenced.

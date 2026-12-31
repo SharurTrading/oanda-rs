@@ -222,7 +222,13 @@ async fn a_malformed_price_is_a_decode_error_on_a_read() {
         .pricing(&AccountID::new("101-001-1-001").expect("account"), &query)
         .await;
     assert!(
-        matches!(outcome, Err(OperationError::Client(Error::Decode(_)))),
+        matches!(
+            outcome,
+            Err(OperationError::ResponseUnreadable {
+                source: Error::Decode(_),
+                ..
+            })
+        ),
         "{outcome:?}"
     );
     task.await.expect("server");

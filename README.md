@@ -192,7 +192,7 @@ environment variables set, run `cargo run --example practice_account`. Select
   status, `RequestID` and a `RedirectTarget` reduced to the `Location` scheme, host, port and
   path; userinfo, query and fragment are discarded. A redirected mutation was not executed, so it
   does not fence the account.
-- Every HTTP answer reported as an error (`Rejected`, `RejectedUnreadable`, `Error::Provider`,
+- Every HTTP answer reported as an error (`Rejected`, `RejectedUnreadable`, `ResponseUnreadable`, `Error::Provider`,
   `Error::ProviderUnreadable`, `Error::Redirected`, `Error::AmbiguousMutation`, `Error::ProviderRateLimited` and its invariant
   variant) carries `ResponseDiagnostics`. Its `request_id` preserves the `RequestID` header as
   `Supplied<RequestID>`, including absent and unreadable states. It also keeps the

@@ -88,8 +88,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns [`crate::OperationError::Client`] for invalid input, admission, transport, or
-    /// malformed response failures. Provider refusals return [`crate::OperationError::Rejected`]
+    /// Returns [`crate::OperationError::Client`] for input, admission or connection failures
+    /// and [`crate::OperationError::ResponseUnreadable`] for an unusable read response.
+    /// Provider refusals return [`crate::OperationError::Rejected`]
     /// or [`crate::OperationError::RejectedUnreadable`] when the rejection body cannot be read.
     pub async fn list_transactions(
         &self,
@@ -138,8 +139,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns [`crate::OperationError::Client`] for invalid input, admission, transport, or
-    /// malformed response failures. Provider refusals return [`crate::OperationError::Rejected`]
+    /// Returns [`crate::OperationError::Client`] for input, admission or connection failures
+    /// and [`crate::OperationError::ResponseUnreadable`] for an unusable read response.
+    /// Provider refusals return [`crate::OperationError::Rejected`]
     /// or [`crate::OperationError::RejectedUnreadable`] when the rejection body cannot be read.
     pub async fn transaction_details(
         &self,
@@ -214,8 +216,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns [`crate::OperationError::Client`] for invalid input, admission, transport, or
-    /// malformed response failures. Provider refusals return [`crate::OperationError::Rejected`]
+    /// Returns [`crate::OperationError::Client`] for input, admission or connection failures
+    /// and [`crate::OperationError::ResponseUnreadable`] for an unusable read response.
+    /// Provider refusals return [`crate::OperationError::Rejected`]
     /// or [`crate::OperationError::RejectedUnreadable`] when the rejection body cannot be read.
     pub async fn transactions_by_id_range(
         &self,
@@ -278,8 +281,9 @@ impl Client {
     ///
     /// # Errors
     ///
-    /// Returns [`crate::OperationError::Client`] for invalid input, admission, transport, or
-    /// malformed response failures. Provider refusals return [`crate::OperationError::Rejected`]
+    /// Returns [`crate::OperationError::Client`] for input, admission or connection failures
+    /// and [`crate::OperationError::ResponseUnreadable`] for an unusable read response.
+    /// Provider refusals return [`crate::OperationError::Rejected`]
     /// or [`crate::OperationError::RejectedUnreadable`] when the rejection body cannot be read.
     pub async fn transactions_since_id(
         &self,

@@ -92,9 +92,11 @@ even when the wire format is unchanged.
    from the branch; any later commit requires the gates and archive checks
    to be rerun.
 
-The `Release readiness` workflow (manual dispatch on `main`, with the
-expected version as its input) reruns the same gates plus the registry dry
-run against the merged commit; use it as the post-merge confirmation.
+Run the manual `Release readiness` workflow on `main` with the expected
+version to repeat the build, tests, package checks and registry dry run
+on the merged commit. It runs neither Gitleaks scan. Normal CI scans Git
+history. Run both local scans above, including the unpacked crate scan,
+on the exact commit you intend to publish.
 
 ## Publish after merge
 

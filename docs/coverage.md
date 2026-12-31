@@ -159,18 +159,16 @@ fixture of the observed shape is decoded in `tests/close_flat_side.rs`.
 | Definition | Field | Website | Client | Evidence |
 | --- | --- | --- | --- | --- |
 | `MarketOrderRejectTransaction` | `units` | required | `Option<Decimal>` | Practice, 2026-10-16: the `CLOSEOUT_POSITION_DOESNT_EXIST` reject of a `close_position` on a flat hedged side has no `units`; the size is only in `longPositionCloseout` |
+| `MarketOrderRejectTransaction` | `instrument` | required | `Option<InstrumentName>` | Practice history, 2026-12-31. A rejected trade close names the trade in `tradeClose` and omits `instrument` and `units`. |
 
-The pinned OpenAPI spec declares no `required` list for `MarketOrderRejectTransaction` at all, so
-only the website marks `units` required.
+The pinned OpenAPI spec declares no `required` list for `MarketOrderRejectTransaction`.
 
 The other transactions a trade close, position closeout or margin closeout produces were
 checked against the same evidence and left as they are. `MarketOrderTransaction` keeps
 `units`, `instrument`, `timeInForce` and `positionFill` required: the position closeout market
 order observed in the same close carries all four, as do the website's `close_position` and `close_trade`
-examples. `MarketOrderRejectTransaction` keeps `instrument`, `timeInForce` and `positionFill`
-required, since the observed reject carries them. `OrderFillTransaction` and
-`OrderCancelTransaction` hold no required field. No refused `close_trade` or margin
-closeout has been observed.
+examples. `MarketOrderRejectTransaction` keeps `timeInForce` and `positionFill` required.
+`OrderFillTransaction` and `OrderCancelTransaction` hold no required field.
 
 ### Observed fields beyond the docs
 
@@ -186,6 +184,8 @@ dropped.
 
 | Definition | Field | Website | Client | Evidence |
 | --- | --- | --- | --- | --- |
+| `DailyFinancingTransaction`, `PositionFinancing`, `OpenTradeFinancing` | `baseHomeConversionCost`, `homeConversionCost` | absent | `Option<Decimal>` | Practice history, 2026-12-31. Synthetic round trips in `tests/financing.rs`. |
+| `DividendAdjustmentTransaction`, `OpenTradeDividendAdjustment` | `homeConversionCost` | absent | `Option<Decimal>` | Practice history, 2026-12-31. Synthetic round trips in `tests/financing.rs`. |
 | `OrderFillTransaction` | `requestedUnits` | absent | `Option<Decimal>` | Practice, 2026-10-16: the `MARKET_ORDER_POSITION_CLOSEOUT` fill of a `close_position` on a hedged EUR_USD account, as a decimal string |
 | `OrderFillTransaction` | `plHomeConversionCost`, `baseFinancingHomeConversionCost`, `guaranteedExecutionFeeHomeConversionCost`, `homeConversionCost` | absent | `Option<Decimal>` | The same fill, each as a decimal string |
 | `TradeReduce` | `plHomeConversionCost`, `baseFinancingHomeConversionCost`, `guaranteedExecutionFeeHomeConversionCost`, `homeConversionCost` | absent | `Option<Decimal>` | The same fill's one `tradesClosed` entry, each as a decimal string; also a `tradeReduced` entry and two `tradesClosed` entries in a Practice hedged-account recording of five `MARKET_ORDER` fills on 2026-10-12 |
@@ -305,7 +305,7 @@ The probe is tested with synthetic transactions. It never submits orders.
 
 | Output | Meaning |
 | --- | --- |
-| Missing paths and decode failures | Counts by transaction type after comparing raw and re-encoded records recursively. An unreadable row does not hide later records. |
+| Missing paths and decode failures | Counts by transaction type after comparing raw and re-encoded records recursively. Omitted JSON nulls are counted separately from missing values. An unreadable row does not hide later records. |
 | Conversion costs | Counts by fill reason, instrument and field path for absent, zero, nonzero or unreadable costs. Each opened, reduced or closed trade counts separately. |
 | Balance comparisons | Counts of matches, differences and unavailable comparisons against the previous stated balance. The base is `pl + financing - commission - guaranteedExecutionFee`. Each readable cost is also tried separately with both signs. |
 

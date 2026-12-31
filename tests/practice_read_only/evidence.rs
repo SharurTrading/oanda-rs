@@ -127,7 +127,12 @@ fn missing(raw: &Value, typed: &Value, kind: &str, path: &str, counts: &mut Coun
             for (key, child) in object {
                 let path = format!("{path}/{}", field(key));
                 if typed.get(key).is_none() {
-                    count(counts, format!("{kind} missing {path}"));
+                    let outcome = if child.is_null() {
+                        "omitted null"
+                    } else {
+                        "missing"
+                    };
+                    count(counts, format!("{kind} {outcome} {path}"));
                 }
                 missing(child, &typed[key], kind, &path, counts);
             }
@@ -370,7 +375,7 @@ mod tests {
                 {"type":"ORDER_FILL","id":"503","accountBalance":"9877.25",
                  "pl":"1.40","financing":"-0.10","commission":"0.50","guaranteedExecutionFee":"0.10",
                  "reason":"LIMIT_ORDER","instrument":"EUR_GBP","homeConversionCost":"0.05",
-                 "tradeOpened":{"newField":"private","newHomeConversionCost":0},
+                 "tradeOpened":{"newField":"private","emptyField":null,"newHomeConversionCost":0},
                  "tradesClosed":[{"extra":true},{"extra":false,"plHomeConversionCost":"0.00"}]},
                 {"type":"MARKET_ORDER","id":"502","units":"private"},
                 {"type":"ORDER_FILL","id":"504","price":"private"},
@@ -383,6 +388,7 @@ mod tests {
         assert_eq!(report["MARKET_ORDER decode failure"], 1);
         assert_eq!(report["ORDER_FILL decode failure"], 1);
         assert_eq!(report["ORDER_FILL missing /tradeOpened/newField"], 1);
+        assert_eq!(report["ORDER_FILL omitted null /tradeOpened/emptyField"], 1);
         assert_eq!(report["ORDER_FILL missing /tradesClosed[]/extra"], 2);
         let count = |label| report[&format!("LIMIT_ORDER EUR_GBP {label}")];
         assert_eq!(count("/homeConversionCost nonzero"), 1);

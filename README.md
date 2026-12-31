@@ -240,8 +240,10 @@ environment variables set, run `cargo run --example practice_account`. Select
   in place. Use `acknowledge_reconciliation` only when you can exclude concurrent mutations.
 - Pricing and transaction streams use HTTP/1.1, including when a consumer enables HTTP/2
   on reqwest through Cargo feature unification. REST protocol negotiation is independent.
-  The streams are incremental and newline-delimited, with typed heartbeats. Records are bounded individually by a local hostile-input limit of 1 MiB, and the
-  buffered backlog by a local cap of 16 MiB that ends the generation explicitly rather than evicting
+  Streams deliver newline-delimited records and typed heartbeats. Cancelling a pending
+  read preserves its 30-second silence deadline. The 1 MiB record limit excludes the
+  LF or CRLF delimiter even when it spans reads. The SDK limits the
+  buffered backlog to 16 MiB and ends the generation on overflow rather than evicting
   records already accepted. HTTP chunk segmentation is a transport read, not a provider record
   boundary, so a large chunk carrying many valid records is processed in order rather than
   rejected, and buffered records are never evicted for a slow caller. A malformed complete newline-delimited record yields
@@ -337,7 +339,7 @@ documented limit; a caller can choose additional pacing when following that reco
 | `cancel_order`, `close_trade`, `close_position` | Can consume reserved request capacity |
 | Reads, placement, replacement, account configuration and other REST mutations | Ordinary capacity |
 | All REST requests | Same aggregate window and provider cooldown across clients sharing an owner |
-| Stream starts | Independent of the REST window; require an active stream lease and connector admission |
+| Stream starts | Wait for the shared 429 cooldown before taking a stream lease and requesting connector admission. Use no REST capacity. |
 
 For example, a wrapper can pass its chosen reserve when constructing its shared client:
 
@@ -419,6 +421,7 @@ prevent every possible HTTP 429. The caller remains responsible for coordinating
 and traffic on the same egress address.
 
 > [!IMPORTANT]
+> Account fences and in-flight checks refuse ordinary mutations before charging capacity.
 > This is finite shared capacity, not an exclusive or unlimited Flatten allowance. Provider
 > cooldown, the aggregate limit and connector pacing still apply to exits. A mutation refused by local request-budget admission returns
 > `Error::RateLimited` immediately without a wire attempt. An admitted mutation may wait for
@@ -452,7 +455,7 @@ The deterministic tests exercise these SDK behaviors without credentials:
 | --- | --- |
 | REST success and rejection contracts | [Operation matrix](https://github.com/SharurTrading/oanda-rs/blob/main/tests/operation_matrix.rs): method, path, query, headers and mutation bodies for all 30 REST operations |
 | Provider definitions and variants | [Definition fixtures](https://github.com/SharurTrading/oanda-rs/blob/main/tests/definition_wire.rs), [scalar enums](https://github.com/SharurTrading/oanda-rs/blob/main/tests/enum_variants.rs) and [tagged variants](https://github.com/SharurTrading/oanda-rs/blob/main/tests/tagged_variants.rs): 168 definitions, 503 enum values and 55 tagged variants |
-| Observed transaction shapes | [Close of a flat side](https://github.com/SharurTrading/oanda-rs/blob/main/tests/close_flat_side.rs): synthetic transactions in the shape a 2026-10-16 Practice close of a flat hedged side produced, decoded by id, since id, id range, from the transaction stream and inside the `close_position` rejection; the closeout fill re-encodes with its undocumented requested units and home-conversion costs intact. [Opening fill](https://github.com/SharurTrading/oanda-rs/blob/main/tests/open_fill.rs): a synthetic fill in the shape of 2026-10-12 Practice opening fills keeps the undocumented cost on `tradeOpened`, a stated zero apart from absence. [Undocumented order fields](https://github.com/SharurTrading/oanda-rs/blob/main/tests/undocumented_order_fields.rs): synthetic order reads and transactions in the shape of 2026-10-12 and 2026-12-22 Practice recordings keep `triggerMode`, `partialFill` and the closed trade of a cancelled exit, and stop details that state a `triggerMode` are refused before they are sent |
+| Observed transaction shapes | [Close of a flat side](https://github.com/SharurTrading/oanda-rs/blob/main/tests/close_flat_side.rs): rejected trade closes without an instrument, [financing and dividend conversion costs](https://github.com/SharurTrading/oanda-rs/blob/main/tests/financing.rs), and synthetic transactions in the shape a 2026-10-16 Practice close of a flat hedged side produced, decoded by id, since id, id range, from the transaction stream and inside the `close_position` rejection; the closeout fill re-encodes with its undocumented requested units and home-conversion costs intact. [Opening fill](https://github.com/SharurTrading/oanda-rs/blob/main/tests/open_fill.rs): a synthetic fill in the shape of 2026-10-12 Practice opening fills keeps the undocumented cost on `tradeOpened`, a stated zero apart from absence. [Undocumented order fields](https://github.com/SharurTrading/oanda-rs/blob/main/tests/undocumented_order_fields.rs): synthetic order reads and transactions in the shape of 2026-10-12 and 2026-12-22 Practice recordings keep `triggerMode`, `partialFill` and the closed trade of a cancelled exit, and stop details that state a `triggerMode` are refused before they are sent |
 | Financial precision | [Decimal fixtures](https://github.com/SharurTrading/oanda-rs/blob/main/tests/decimal_precision.rs): exact decimal strings and JSON numbers, with malformed and nonrepresentable values refused. [Feature combinations](https://github.com/SharurTrading/oanda-rs/blob/main/tests/decimal-features/tests/exact_amounts.rs): exact request bytes and model round trips while the build enables `serde-float`, `serde-arbitrary-precision` or both |
 | Stream delivery and failure | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs) and stream unit tests: fragmentation, heartbeats, malformed and oversized records, complete record loss preserving the ordered suffix, backlog bounds and HTTP/1.1; synchronous close/drain preserves the finite buffered prefix, explicit tails/errors, cancellation, slot reuse and sibling stream/REST access |
 | Exit reserve and runtime changes | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs) and client unit tests: shared-clone admission, cancel/trade-close/position-close capacity, runtime replacement and release, spent capacity and provider cooldown |

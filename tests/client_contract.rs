@@ -1100,3 +1100,48 @@ async fn malformed_read_bodies_keep_the_request_id_and_source() {
     ));
     task.await.expect("server");
 }
+
+#[tokio::test]
+async fn a_next_link_with_a_fragment_preserves_read_diagnostics_and_mutation_success() {
+    let response = raw_headers_json(
+        "200 OK",
+        b"RequestID: abc\r\nLink: </v3/accounts?page=2#fragment>; rel=\"next\"\r\n",
+        r#"{"lastTransactionID":"7"}"#,
+    );
+    let (url, task) = servers(vec![response.clone(), response]).await;
+    let client = fixture_client(url.clone());
+    assert!(matches!(
+        client.list_accounts().await,
+        Err(OperationError::ResponseUnreadable { status: 200, diagnostics, source: Error::Decode(_) })
+            if diagnostics.request_id.decoded().expect("request ID").as_str() == "abc"
+    ));
+    for link in [
+        url.join("/v3/accounts?page=2#fragment").expect("URL"),
+        Url::parse(&format!("http://user@{}/v3/accounts", url.authority())).expect("URL"),
+    ] {
+        assert!(matches!(
+            client.fetch_page::<serde_json::Value>(&link).await,
+            Err(OperationError::Client(Error::InvalidInput(_)))
+        ));
+    }
+    let id = AccountID::new("account").expect("account");
+    let order = oanda_client::OrderSpecifier::new("7").expect("order");
+    let result = client
+        .cancel_order(&id, &order, None)
+        .await
+        .expect("accepted mutation");
+    assert_eq!(
+        result
+            .body
+            .last_transaction_id
+            .expect("accepted transaction")
+            .as_str(),
+        "7"
+    );
+    assert_eq!(result.next_page, Supplied::Undecoded);
+    assert_eq!(
+        result.request_id.decoded().expect("request ID").as_str(),
+        "abc"
+    );
+    assert_eq!(task.await.expect("server").len(), 2);
+}

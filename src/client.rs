@@ -39,8 +39,8 @@ pub struct ApiResponse<T> {
     pub request_id: Supplied<RequestID>,
     /// The Link header's next-page URL as supplied evidence: `Absent` when no
     /// next page was offered, `Decoded` when validated, `Undecoded` when OANDA
-    /// offered one this client could not read. A readable link that leaves this
-    /// client's API origin is refused with an error on reads. On a decoded mutation
+    /// offered one this client could not read. Reads reject a malformed next
+    /// link, a different API origin or version, userinfo or a fragment. On a decoded mutation
     /// success, an unusable link is `Undecoded` so its failure cannot erase the accepted
     /// body or incorrectly fence the account.
     pub next_page: Supplied<Url>,
@@ -351,7 +351,6 @@ impl Client {
         parts: RequestParts<'_>,
     ) -> std::result::Result<ApiResponse<T>, OperationError<R>> {
         let mutation_account = parts.mutation.map(MutationAdmission::account);
-        let exit = matches!(parts.mutation, Some(MutationAdmission::Exit(_)));
         let url = Self::build_url(&self.inner.rest, parts.path, parts.query.as_ref())?;
         let mut request = self
             .inner
@@ -372,12 +371,12 @@ impl Client {
         let request = request
             .build()
             .map_err(|error| Error::InvalidInput(error.to_string()))?;
-        self.admit(mutation_account.is_some(), exit).await?;
-        // Every send owns its reservation and its own ambiguity guard.
-        let mut guard = parts
-            .mutation
-            .map(|mutation| MutationGuard::new(Arc::clone(&self.inner), mutation))
-            .transpose()?;
+        let mut guard = if let Some(mutation) = parts.mutation {
+            Some(MutationGuard::new(Arc::clone(&self.inner), mutation)?)
+        } else {
+            self.inner.admission.admit_read().await?;
+            None
+        };
         let response =
             self.inner
                 .http
@@ -414,12 +413,9 @@ impl Client {
             if let Some(ref mut guard) = guard {
                 guard.disarm();
             }
-            self.install_cooldown(response.headers().get(reqwest::header::RETRY_AFTER))
-                .map_err(|source| Error::ProviderRateLimitedInvariant {
-                    source: Box::new(source),
-                    diagnostics: diagnostics.clone(),
-                })?;
-            return Err(Error::ProviderRateLimited { diagnostics }.into());
+            return Err(self
+                .provider_rate_limited(response.headers(), diagnostics)
+                .into());
         }
         let definitive_rejection = matches!(status.as_u16(), 400 | 401 | 403 | 404 | 405);
         if definitive_rejection && let Some(ref mut guard) = guard {
@@ -520,14 +516,7 @@ impl Client {
         &self,
         next_page: &Url,
     ) -> std::result::Result<ApiResponse<T>, OperationError<GenericRejection>> {
-        if next_page.scheme() != self.inner.rest.scheme()
-            || next_page.host_str() != self.inner.rest.host_str()
-            || next_page.port_or_known_default() != self.inner.rest.port_or_known_default()
-            || !next_page.path().starts_with("/v3/")
-            || next_page.fragment().is_some()
-            || next_page.username() != ""
-            || next_page.password().is_some()
-        {
+        if !eligible_page(&self.inner.rest, next_page) {
             return Err(Error::InvalidInput(
                 "pagination URL is outside the OANDA REST origin".into(),
             )
@@ -561,8 +550,18 @@ impl Client {
         })
     }
 
-    pub(crate) async fn admit(&self, mutation: bool, exit: bool) -> Result<()> {
-        self.inner.admission.admit(mutation, exit).await
+    pub(crate) fn provider_rate_limited(
+        &self,
+        headers: &reqwest::header::HeaderMap,
+        diagnostics: Box<ResponseDiagnostics>,
+    ) -> Error {
+        match self.install_cooldown(headers.get(reqwest::header::RETRY_AFTER)) {
+            Ok(()) => Error::ProviderRateLimited { diagnostics },
+            Err(source) => Error::ProviderRateLimitedInvariant {
+                source: Box::new(source),
+                diagnostics,
+            },
+        }
     }
 
     pub(crate) fn build_url(base: &Url, path: &str, query: Option<&Value>) -> Result<Url> {
@@ -841,14 +840,17 @@ pub(crate) fn supplied_header(
     }
 }
 
-/// Read the Link header's next-page URL as supplied evidence.
-///
-/// A Link header OANDA did not send, and one that is readable but offers no
-/// `rel="next"` item, are both `Absent`: no next page arrived. A Link this
-/// client cannot read as text, or whose next item does not match the
-/// documented shape, is `Undecoded`: a next page was offered and could not be
-/// surfaced. A next link that decodes but leaves this client's own API origin
-/// is an error instead: that value was read and refused, never lost.
+fn eligible_page(base: &Url, page: &Url) -> bool {
+    page.scheme() == base.scheme()
+        && page.host_str() == base.host_str()
+        && page.port_or_known_default() == base.port_or_known_default()
+        && page.path().starts_with("/v3/")
+        && page.fragment().is_none()
+        && page.username().is_empty()
+        && page.password().is_none()
+}
+
+/// An unreadable header is undecoded. Refuse a readable next link we cannot follow.
 fn parse_next_page(base: &Url, headers: &reqwest::header::HeaderMap) -> Result<Supplied<Url>> {
     let Some(link) = headers.get(reqwest::header::LINK) else {
         return Ok(Supplied::Absent);
@@ -876,14 +878,8 @@ fn parse_next_page(base: &Url, headers: &reqwest::header::HeaderMap) -> Result<S
     let url = base
         .join(&item[start + 1..start + 1 + end])
         .map_err(|e| Error::Decode(e.to_string()))?;
-    if url.scheme() != base.scheme()
-        || url.host_str() != base.host_str()
-        || url.port_or_known_default() != base.port_or_known_default()
-        || !url.path().starts_with("/v3/")
-    {
-        return Err(Error::Decode(
-            "pagination link changed origin or API version".into(),
-        ));
+    if !eligible_page(base, &url) {
+        return Err(Error::Decode("ineligible pagination link".into()));
     }
     Ok(Supplied::Decoded(url))
 }
@@ -1007,10 +1003,17 @@ impl MutationGuard {
                 });
             }
         }
-        let count = in_flight.entry(account.clone()).or_default();
-        *count = count
+        let count = in_flight
+            .get(account)
+            .copied()
+            .unwrap_or_default()
             .checked_add(1)
             .ok_or(Error::Invariant("mutation count overflow"))?;
+        // A local account refusal spends no capacity. A rate refusal owns no reservation.
+        inner
+            .admission
+            .admit_mutation(matches!(mutation, MutationAdmission::Exit(_)))?;
+        in_flight.insert(account.clone(), count);
         drop(in_flight);
         Ok(Self {
             inner,
@@ -1068,6 +1071,25 @@ fn stream_transport(builder: reqwest::ClientBuilder, timeout: Duration) -> reqwe
 mod tests {
     use super::*;
     use tokio::time::Instant as RateInstant;
+
+    #[test]
+    fn a_readable_next_link_must_be_eligible_for_fetch() {
+        let base = Url::parse("https://example.com/").expect("base URL");
+        for url in [
+            "https://user@example.com/v3/accounts",
+            "https://:password@example.com/v3/accounts",
+        ] {
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(
+                reqwest::header::LINK,
+                format!("<{url}>; rel=next").parse().expect("Link"),
+            );
+            assert!(matches!(
+                parse_next_page(&base, &headers),
+                Err(Error::Decode(_))
+            ));
+        }
+    }
 
     #[test]
     fn the_url_parser_keeps_every_accepted_identifier_as_its_own_segment() {
@@ -1167,7 +1189,7 @@ mod tests {
             }
         }
         assert!(matches!(
-            client.clone().admit(true, false).await,
+            client.clone().inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
     }
@@ -1340,20 +1362,25 @@ mod tests {
 
         tokio::time::advance(Duration::from_nanos(499_999_998)).await;
         assert!(matches!(
-            client.admit(true, false).await,
+            client.inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         assert!(matches!(
-            client.clone().admit(true, true).await,
+            client.clone().inner.admission.admit_mutation(true),
             Err(Error::RateLimited)
         ));
 
         tokio::time::advance(Duration::from_nanos(1)).await;
         client
-            .admit(true, false)
-            .await
+            .inner
+            .admission
+            .admit_mutation(false)
             .expect("ordinary mutation at expiry");
-        client.admit(true, true).await.expect("exit at expiry");
+        client
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("exit at expiry");
     }
 
     #[tokio::test(start_paused = true)]
@@ -1388,19 +1415,34 @@ mod tests {
     async fn ordinary_admission_leaves_two_exits_and_preserves_the_aggregate_limit() {
         let client = reserved_client();
         for _ in 0..118 {
-            client.admit(false, false).await.expect("ordinary slot");
+            client
+                .inner
+                .admission
+                .admit_read()
+                .await
+                .expect("ordinary slot");
         }
         assert!(matches!(
-            client.admit(true, false).await,
+            client.inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
-        let read = client.admit(false, false);
+        let read = client.inner.admission.admit_read();
         tokio::pin!(read);
         assert!(futures_util::poll!(read.as_mut()).is_pending());
-        client.clone().admit(true, true).await.expect("first exit");
-        client.clone().admit(true, true).await.expect("second exit");
+        client
+            .clone()
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("first exit");
+        client
+            .clone()
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("second exit");
         assert!(matches!(
-            client.admit(true, true).await,
+            client.inner.admission.admit_mutation(true),
             Err(Error::RateLimited)
         ));
         assert!(futures_util::poll!(read.as_mut()).is_pending());
@@ -1414,12 +1456,19 @@ mod tests {
     async fn concurrent_clones_cannot_exceed_the_two_remaining_exit_slots() {
         let client = reserved_client();
         for _ in 0..118 {
-            client.admit(false, false).await.expect("ordinary slot");
+            client
+                .inner
+                .admission
+                .admit_read()
+                .await
+                .expect("ordinary slot");
         }
         let mut tasks = Vec::new();
         for _ in 0..20 {
             let clone = client.clone();
-            tasks.push(tokio::spawn(async move { clone.admit(true, true).await }));
+            tasks.push(tokio::spawn(async move {
+                clone.inner.admission.admit_mutation(true)
+            }));
         }
         let mut admitted = 0;
         let mut refused = 0;
@@ -1438,23 +1487,40 @@ mod tests {
     async fn cancelled_ordinary_waiters_do_not_charge_the_next_window() {
         let client = reserved_client();
         for _ in 0..118 {
-            client.admit(false, false).await.expect("ordinary slot");
+            client
+                .inner
+                .admission
+                .admit_read()
+                .await
+                .expect("ordinary slot");
         }
         {
-            let read = client.admit(false, false);
+            let read = client.inner.admission.admit_read();
             tokio::pin!(read);
             assert!(futures_util::poll!(read.as_mut()).is_pending());
         }
         tokio::time::advance(Duration::from_secs(1)).await;
         for _ in 0..118 {
-            client.admit(true, false).await.expect("new ordinary slot");
+            client
+                .inner
+                .admission
+                .admit_mutation(false)
+                .expect("new ordinary slot");
         }
         assert!(matches!(
-            client.admit(true, false).await,
+            client.inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
-        client.admit(true, true).await.expect("first exit");
-        client.admit(true, true).await.expect("second exit");
+        client
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("first exit");
+        client
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("second exit");
     }
 
     #[tokio::test(start_paused = true)]
@@ -1464,25 +1530,29 @@ mod tests {
             .install_cooldown(Some(&reqwest::header::HeaderValue::from_static("2")))
             .expect("install cooldown");
         assert!(matches!(
-            client.clone().admit(true, false).await,
+            client.clone().inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         assert!(matches!(
-            client.clone().admit(true, true).await,
+            client.clone().inner.admission.admit_mutation(true),
             Err(Error::RateLimited)
         ));
-        let read = client.admit(false, false);
+        let read = client.inner.admission.admit_read();
         tokio::pin!(read);
         assert!(futures_util::poll!(read.as_mut()).is_pending());
         tokio::time::advance(Duration::from_millis(1999)).await;
         assert!(futures_util::poll!(read.as_mut()).is_pending());
         assert!(matches!(
-            client.admit(true, true).await,
+            client.inner.admission.admit_mutation(true),
             Err(Error::RateLimited)
         ));
         tokio::time::advance(Duration::from_millis(1)).await;
         read.await.expect("read after cooldown");
-        client.admit(true, true).await.expect("exit after cooldown");
+        client
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("exit after cooldown");
     }
 
     #[tokio::test(start_paused = true)]
@@ -1497,17 +1567,18 @@ mod tests {
             .expect("install cooldown");
         tokio::time::advance(Duration::from_secs(1)).await;
         assert!(matches!(
-            client.admit(true, true).await,
+            client.inner.admission.admit_mutation(true),
             Err(Error::RateLimited)
         ));
         assert!(matches!(
-            client.admit(true, false).await,
+            client.inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         tokio::time::advance(Duration::from_secs(3)).await;
         client
-            .admit(true, true)
-            .await
+            .inner
+            .admission
+            .admit_mutation(true)
             .expect("original cooldown expired");
     }
 
@@ -1515,10 +1586,15 @@ mod tests {
     async fn runtime_release_wakes_all_registered_waiters_without_advancing_time() {
         let client = reserved_client();
         for _ in 0..118 {
-            client.admit(false, false).await.expect("ordinary slot");
+            client
+                .inner
+                .admission
+                .admit_read()
+                .await
+                .expect("ordinary slot");
         }
-        let first = client.admit(false, false);
-        let second = client.admit(false, false);
+        let first = client.inner.admission.admit_read();
+        let second = client.inner.admission.admit_read();
         tokio::pin!(first, second);
         assert!(futures_util::poll!(first.as_mut()).is_pending());
         assert!(futures_util::poll!(second.as_mut()).is_pending());
@@ -1534,7 +1610,7 @@ mod tests {
         ));
         assert_eq!(RateInstant::now(), started);
         assert!(matches!(
-            client.admit(true, true).await,
+            client.inner.admission.admit_mutation(true),
             Err(Error::RateLimited)
         ));
     }
@@ -1543,9 +1619,14 @@ mod tests {
     async fn runtime_growth_rechecks_waiters_and_preserves_spent_capacity() {
         let client = reserved_client();
         for _ in 0..118 {
-            client.admit(false, false).await.expect("ordinary slot");
+            client
+                .inner
+                .admission
+                .admit_read()
+                .await
+                .expect("ordinary slot");
         }
-        let read = client.admit(false, false);
+        let read = client.inner.admission.admit_read();
         tokio::pin!(read);
         assert!(futures_util::poll!(read.as_mut()).is_pending());
         client.set_exit_reserve(0).expect("release reserve");
@@ -1554,10 +1635,18 @@ mod tests {
             .set_exit_reserve(119)
             .expect("replace reserve");
         assert!(futures_util::poll!(read.as_mut()).is_pending());
-        client.admit(true, true).await.expect("first exit");
-        client.admit(true, true).await.expect("second exit");
+        client
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("first exit");
+        client
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("second exit");
         assert!(matches!(
-            client.admit(true, true).await,
+            client.inner.admission.admit_mutation(true),
             Err(Error::RateLimited)
         ));
         client
@@ -1567,7 +1656,7 @@ mod tests {
             .set_exit_reserve(119)
             .expect("raise exhausted reserve");
         assert!(matches!(
-            client.admit(true, true).await,
+            client.inner.admission.admit_mutation(true),
             Err(Error::RateLimited)
         ));
         client.set_exit_reserve(0).expect("release reserve");
@@ -1583,7 +1672,12 @@ mod tests {
     async fn runtime_changes_preserve_cooldown_window_and_invalid_policy_state() {
         let client = reserved_client();
         for _ in 0..118 {
-            client.admit(false, false).await.expect("ordinary slot");
+            client
+                .inner
+                .admission
+                .admit_read()
+                .await
+                .expect("ordinary slot");
         }
         client
             .install_cooldown(Some(&reqwest::header::HeaderValue::from_static("2")))
@@ -1591,7 +1685,7 @@ mod tests {
         for reserve in [119, 0, 2] {
             client.set_exit_reserve(reserve).expect("replace reserve");
             assert!(matches!(
-                client.admit(true, true).await,
+                client.inner.admission.admit_mutation(true),
                 Err(Error::RateLimited)
             ));
         }
@@ -1605,7 +1699,7 @@ mod tests {
             assert_eq!(rate.admitted.len(), 118);
         }
         client.set_exit_reserve(0).expect("release reserve");
-        let read = client.admit(false, false);
+        let read = client.inner.admission.admit_read();
         tokio::pin!(read);
         assert!(futures_util::poll!(read.as_mut()).is_pending());
         tokio::time::advance(Duration::from_secs(1)).await;
@@ -1617,12 +1711,13 @@ mod tests {
         ));
         for _ in 0..119 {
             client
-                .admit(true, true)
-                .await
+                .inner
+                .admission
+                .admit_mutation(true)
                 .expect("remaining aggregate capacity");
         }
         assert!(matches!(
-            client.admit(true, true).await,
+            client.inner.admission.admit_mutation(true),
             Err(Error::RateLimited)
         ));
     }
@@ -1631,40 +1726,60 @@ mod tests {
     async fn runtime_replacement_keeps_each_admission_deadline_and_independent_client() {
         let client = reserved_client();
         for _ in 0..118 {
-            client.admit(false, false).await.expect("ordinary slot");
+            client
+                .inner
+                .admission
+                .admit_read()
+                .await
+                .expect("ordinary slot");
         }
         tokio::time::advance(Duration::from_millis(900)).await;
         client.set_exit_reserve(3).expect("replace reserve");
         assert!(matches!(
-            client.admit(true, false).await,
+            client.inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         let independent = reserved_client();
         independent
-            .admit(true, false)
-            .await
+            .inner
+            .admission
+            .admit_mutation(false)
             .expect("independent budget");
-        client.admit(true, true).await.expect("first exit");
-        client.admit(true, true).await.expect("second exit");
+        client
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("first exit");
+        client
+            .inner
+            .admission
+            .admit_mutation(true)
+            .expect("second exit");
         tokio::time::advance(Duration::from_millis(100)).await;
         for _ in 0..115 {
             client
-                .admit(true, false)
-                .await
+                .inner
+                .admission
+                .admit_mutation(false)
                 .expect("new ordinary capacity");
         }
         assert!(matches!(
-            client.admit(true, false).await,
+            client.inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
         tokio::time::advance(Duration::from_millis(900)).await;
-        client.admit(true, false).await.expect("first exit expired");
         client
-            .admit(true, false)
-            .await
+            .inner
+            .admission
+            .admit_mutation(false)
+            .expect("first exit expired");
+        client
+            .inner
+            .admission
+            .admit_mutation(false)
             .expect("second exit expired");
         assert!(matches!(
-            client.admit(true, false).await,
+            client.inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
     }
@@ -1692,8 +1807,13 @@ mod tests {
     async fn runtime_waiter_rechecks_each_replacement_including_release_then_growth() {
         let client = reserved_client();
         client.set_exit_reserve(119).expect("raise reserve");
-        client.admit(false, false).await.expect("one ordinary slot");
-        let read = client.admit(false, false);
+        client
+            .inner
+            .admission
+            .admit_read()
+            .await
+            .expect("one ordinary slot");
+        let read = client.inner.admission.admit_read();
         tokio::pin!(read);
         assert!(futures_util::poll!(read.as_mut()).is_pending());
         client.set_exit_reserve(0).expect("release reserve");
@@ -1705,7 +1825,7 @@ mod tests {
             std::task::Poll::Ready(Ok(()))
         ));
         assert!(matches!(
-            client.admit(true, false).await,
+            client.inner.admission.admit_mutation(false),
             Err(Error::RateLimited)
         ));
     }

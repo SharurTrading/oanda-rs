@@ -140,9 +140,11 @@ delivered nor reported as lost, so the capture does not prove continuity up to t
 | Successful records, then `None` | Every complete record already in the SDK buffer at the cut was decoded, with no unterminated tail |
 | `IncompleteStreamRecord { bytes }` | The cut retained that many unterminated bytes after its complete records; it is not a clean drain |
 | `StreamAlreadyEnded` | The generation ended before this cut; closure cannot establish a new clean prefix |
-| Decode or size error | The original decoding or local bound refused the prefix; no later record is skipped to |
+| `StreamRecordLoss` | One complete record could not be decoded. The next call returns the next buffered result. |
+| `ResponseTooLarge` | A local size limit ended the prefix. |
 
-The iterator is fused after its first error or completion. The local prefix excludes
+Since 4.1.0, callers can continue after `StreamRecordLoss` and must account for the gap.
+The iterator is fused after any other error or completion. The local prefix excludes
 unread OS/socket/HTTP-body data and proves no complete venue sequence or transaction
 cut. There is no logout or session-close operation in v20. Caller-owned recovery and
 application lifecycle decisions remain outside this transport operation.

@@ -27,6 +27,11 @@ first public release.
   Stream starts wait for expiry without consuming REST capacity or a stream slot.
 - Keep the stream silence deadline across cancelled reads. Accept a 1 MiB record when
   its CRLF delimiter is split across HTTP reads.
+- `MarketOrderRejectTransaction.instrument` is now `Option<InstrumentName>`. A rejected
+  trade close can name only the trade. Preserve the missing instrument on history reads.
+- Add optional exact `home_conversion_cost` to daily, position and open-trade financing
+  and to dividend adjustments and their open-trade details. The three financing models
+  also gain `base_home_conversion_cost`. Update struct literals for these new fields.
 - Refuse the exact transaction route names `idrange`, `sinceid` and `stream` in
   `transaction_details` before sending. Exhaustive matches on `InvalidIdKind` must also cover
   `ReservedTransactionRoute`.

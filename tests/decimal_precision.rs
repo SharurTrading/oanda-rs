@@ -148,6 +148,56 @@ fn plain_decimal_text_keeps_its_exact_value_and_scale() {
 }
 
 #[test]
+fn decimal_text_at_the_byte_limit_preserves_the_full_coefficient() {
+    for (text, expected) in [
+        (
+            "-1.234567890123456789012345678e+27",
+            "-1234567890123456789012345678",
+        ),
+        (
+            "-1.2345678901234567890123456789e+28",
+            "-12345678901234567890123456789",
+        ),
+    ] {
+        assert_eq!(required_units(text).expect(text), expected);
+    }
+    for text in [
+        "-12.3456789012345678901234567890e+28",
+        "-1.23456789012345678901234567890e+28",
+    ] {
+        assert!(required_units(text).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn long_zero_padding_keeps_the_value_sign_and_scale() -> serde_json::Result<()> {
+    let zeros = "0".repeat(30_000);
+    assert_eq!(
+        bucket_price(&format!("-{zeros}1.2300"))?.as_deref(),
+        Some("-1.2300")
+    );
+    assert_eq!(required_units(&format!("+{zeros}.50E-{zeros}2"))?, "0.0050");
+    assert_eq!(required_units(&format!("{zeros}."))?, "0");
+    assert_eq!(required_units(&format!("1.00e-{zeros}"))?, "1.00");
+    let quantity = format!("{zeros}1.250e+{zeros}1");
+    assert_eq!(serde_json::to_value(trade_closeout(&quantity)?)?, "12.50");
+    assert_eq!(
+        serde_json::to_value(position_closeout(&quantity)?)?,
+        "12.50"
+    );
+    Ok(())
+}
+
+#[test]
+fn long_decimal_text_still_rejects_overflow_and_malformed_exponents() {
+    let zeros = "0".repeat(30_000);
+    assert!(required_units(&format!("{zeros}79228162514264337593543950336")).is_err());
+    assert!(required_units(&format!("1e{zeros}100")).is_err());
+    assert!(required_units(&format!("{zeros}1e-+2")).is_err());
+    assert!(required_units(&format!("1.{zeros}")).is_err());
+}
+
+#[test]
 fn closeout_units_read_the_same_plain_decimal_text() {
     for (text, exact) in PLAIN {
         let exact = json!(exact);
@@ -172,7 +222,13 @@ async fn a_malformed_price_is_a_decode_error_on_a_read() {
         .pricing(&AccountID::new("101-001-1-001").expect("account"), &query)
         .await;
     assert!(
-        matches!(outcome, Err(OperationError::Client(Error::Decode(_)))),
+        matches!(
+            outcome,
+            Err(OperationError::ResponseUnreadable {
+                source: Error::Decode(_),
+                ..
+            })
+        ),
         "{outcome:?}"
     );
     task.await.expect("server");

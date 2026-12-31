@@ -379,7 +379,10 @@ async fn a_malformed_next_link_fails_loudly() {
     let client = fixture_client(url);
     assert!(matches!(
         client.list_accounts().await,
-        Err(OperationError::Client(Error::Decode(_)))
+        Err(OperationError::ResponseUnreadable {
+            source: Error::Decode(_),
+            ..
+        })
     ));
     task.await.expect("server");
 }
@@ -1078,4 +1081,22 @@ async fn stream_starts_without_rest_capacity_and_runtime_release_wakes_a_read() 
         stream_requests[0]
             .starts_with("GET /v3/accounts/fixture-account/transactions/stream HTTP/1.1")
     );
+}
+
+#[tokio::test]
+async fn malformed_read_bodies_keep_the_request_id_and_source() {
+    let (url, task) = server(raw_headers_json("200 OK", b"RequestID: query-42\r\n", "{")).await;
+    let failure = fixture_client(url)
+        .list_accounts()
+        .await
+        .expect_err("bad JSON");
+    assert!(matches!(
+        failure,
+        OperationError::ResponseUnreadable {
+            status: 200,
+            diagnostics,
+            source: Error::Decode(_),
+        } if diagnostics.request_id.decoded().map(oanda_client::RequestID::as_str) == Some("query-42")
+    ));
+    task.await.expect("server");
 }

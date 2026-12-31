@@ -393,7 +393,6 @@ impl Client {
                     None => Error::Transport(e.to_string()),
                 })?;
         let status = response.status();
-        let request_id = supplied_header(response.headers(), "RequestID");
         // From here every way out of this call, cancellation included, delivers the body.
         let mut received =
             ResponseBody::new(self.recording(parts.operation, parts.path, &response));
@@ -402,7 +401,7 @@ impl Client {
             if let Some(ref mut guard) = guard {
                 guard.disarm();
             }
-            return Err(redirected(&response, request_id).into());
+            return Err(redirected(&response).into());
         }
         let diagnostics = Box::new(ResponseDiagnostics::from_headers(response.headers()));
         let next_page = if status.is_success() {
@@ -426,6 +425,11 @@ impl Client {
         if definitive_rejection && let Some(ref mut guard) = guard {
             guard.disarm();
         }
+        let unreadable = |source| OperationError::ResponseUnreadable {
+            status: status.as_u16(),
+            diagnostics: diagnostics.clone(),
+            source,
+        };
         let bytes = received
             .read(response, self.inner.max_body)
             .await
@@ -433,7 +437,7 @@ impl Client {
                 if definitive_rejection {
                     OperationError::RejectedUnreadable {
                         status: status.as_u16(),
-                        request_id: request_id.clone(),
+                        request_id: diagnostics.request_id.clone(),
                         diagnostics: diagnostics.clone(),
                         source: error,
                     }
@@ -444,31 +448,29 @@ impl Client {
                         diagnostics: diagnostics.clone(),
                     })
                 } else {
-                    OperationError::Client(error)
+                    unreadable(error)
                 }
             })?;
         if status.is_success() {
             let value = serde_json::from_slice(bytes).map_err(|e| match mutation_account {
-                Some(account) => Error::AmbiguousMutation {
+                Some(account) => OperationError::Client(Error::AmbiguousMutation {
                     account: account.clone(),
                     status: Some(status.as_u16()),
                     diagnostics: diagnostics.clone(),
-                },
-                None => Error::Decode(e.to_string()),
+                }),
+                None => unreadable(Error::Decode(e.to_string())),
             })?;
-            if let Some(ref mut guard) = guard {
+            // Pagination cannot invalidate a successfully decoded mutation.
+            let next_page = if let Some(ref mut guard) = guard {
                 guard.disarm();
-            }
+                next_page.unwrap_or(Supplied::Undecoded)
+            } else {
+                next_page.map_err(unreadable)?
+            };
             return Ok(ApiResponse {
                 body: value,
-                request_id,
-                // Pagination does not determine a successfully decoded mutation outcome.
-                // Refuse to expose an unsafe link while preserving the accepted result.
-                next_page: if mutation_account.is_some() {
-                    next_page.unwrap_or(Supplied::Undecoded)
-                } else {
-                    next_page?
-                },
+                request_id: diagnostics.request_id,
+                next_page,
             });
         }
         if let Some(account) = mutation_account
@@ -481,10 +483,10 @@ impl Client {
             }
             .into());
         }
-        let body: Supplied<R> = if bytes.iter().all(u8::is_ascii_whitespace) {
+        let body: Supplied<Box<R>> = if bytes.iter().all(u8::is_ascii_whitespace) {
             Supplied::Absent
         } else {
-            match serde_json::from_slice::<R>(bytes) {
+            match serde_json::from_slice::<Box<R>>(bytes) {
                 Ok(value) => Supplied::Decoded(value),
                 Err(_) => Supplied::Undecoded,
             }
@@ -808,12 +810,13 @@ fn query_atom(value: &serde_json::Value) -> Result<String> {
 }
 
 /// The typed outcome of an HTTP 3xx answer, which this client never follows.
-pub(crate) fn redirected(response: &reqwest::Response, request_id: Supplied<RequestID>) -> Error {
+pub(crate) fn redirected(response: &reqwest::Response) -> Error {
+    let diagnostics = Box::new(ResponseDiagnostics::from_headers(response.headers()));
     Error::Redirected {
         status: response.status().as_u16(),
         location: RedirectTarget::from_headers(response.url(), response.headers()),
-        request_id,
-        diagnostics: Box::new(ResponseDiagnostics::from_headers(response.headers())),
+        request_id: diagnostics.request_id.clone(),
+        diagnostics,
     }
 }
 

@@ -124,14 +124,14 @@ as `CandlestickGranularity::Unknown` rather than dropped.
 
 A definitive provider rejection reports only what OANDA sent. `OperationError::Rejected::code` and
 `::message` are `Option<String>` and are `None` when OANDA supplied no readable reason, and
-`::body` is a `Supplied<R>` that separates a body OANDA did not send (`Absent`), one this client
+`::body` is a `Supplied<Box<R>>` that separates a body OANDA did not send (`Absent`), one this client
 decoded (`Decoded`), and one that arrived but did not match the documented shape (`Undecoded`).
 `Error::Provider` uses the same `Option` fields for a refused stream, and a refused stream whose
 body cannot be read is `Error::ProviderUnreadable` with its status, request ID, diagnostics and
 typed read error. Neither path substitutes a
 message OANDA did not write, and a caller reconciling a refused mutation can tell a reject
-transaction it has already accounted for from one it is missing. `ApiResponse::request_id` and
-`::next_page` carry the same three-state evidence: `Undecoded` reports a header OANDA sent that
+transaction it has already accounted for from one it is missing. `ResponseDiagnostics::request_id`,
+`ApiResponse::request_id` and `ApiResponse::next_page` carry the same three-state evidence: `Undecoded` reports a header OANDA sent that
 this client could not read, never no header at all.
 
 ## Rejection typing
@@ -142,7 +142,7 @@ document a rejection body — the mutations and `configure_account` — carry a 
 body, so their methods reject through the reviewed
 [`GenericRejection`](https://docs.rs/oanda-rs) common error fields
 (`"rejection": "generic"`) instead of a per-endpoint struct with fields OANDA never documented; the
-`Supplied<R>` evidence contract and the `errorCode`/`errorMessage` read from the body apply
+`Supplied<Box<R>>` evidence contract and the `errorCode`/`errorMessage` read from the body apply
 unchanged. Every operation carries one of these two decisions, hand-maintained
 in the ledger and the method signature: no rejection pair, empty success
 struct, `String` alias, or field description is invented. The 22 removed
@@ -274,6 +274,40 @@ a downloaded page locally, use `python3 tools/check_release_notes.py --html PATH
 This monitor detects published version advances; it does not detect edits within
 an existing release or unversioned changes to endpoint documentation.
 
+## Pricing stream home conversions
+
+The [pricing endpoint](https://developer.oanda.com/rest-live-v20/pricing-ep/) lists
+`includeHomeConversions` for streaming but describes only prices and heartbeats. On 2026-12-22,
+netting and hedging Practice accounts sent separate untagged `homeConversions` arrays.
+`PriceStreamEvent::HomeConversions` preserves the row order. Each row must identify its currency.
+The [pricing definitions](https://developer.oanda.com/rest-live-v20/pricing-df/) and pinned spec
+omit `unrealizedAccountGain` and `unrealizedAccountLoss`, observed as decimal strings on those
+rows. `HomeConversions` keeps both as `Option<Decimal>`.
+[Synthetic fixtures](../tests/pricing_stream.rs) exercise the snapshot, price updates,
+heartbeats, and continued delivery after malformed records.
+
 ## Authenticated probes
 
-The ignored `live-tests` feature contains read-only Practice probes. Run them only with `OANDA_READ_ONLY_PROBE=I_ACCEPT_READ_ONLY_PRACTICE`, `OANDA_TOKEN`, and `OANDA_ACCOUNT_ID` set, using `cargo test --features live-tests --test practice_read_only -- --ignored`. All three probes passed against an authenticated Practice account on 2026-09-25. A separate, temporary one-unit Practice limit-order probe also confirmed creation, pending state, cancellation, and transaction-stream updates; its source was removed after the run. These probes are not acceptance tests for live trading and are not run in normal CI. No mutation probe remains in the repository.
+The ignored `live-tests` feature contains read-only Practice probes. Run them only with `OANDA_READ_ONLY_PROBE=I_ACCEPT_READ_ONLY_PRACTICE`, `OANDA_TOKEN`, and `OANDA_ACCOUNT_ID` set, using `cargo test --features live-tests --test practice_read_only -- --ignored`. The original three probes passed against an authenticated Practice account on 2026-09-25. A separate, temporary one-unit Practice limit-order probe also confirmed creation, pending state, cancellation, and transaction-stream updates; its source was removed after the run. These probes are not acceptance tests for live trading and are not run in normal CI. No mutation probe remains in the repository.
+
+### Transaction evidence
+
+With the same Practice credentials and acknowledgement set, run the history probe alone with
+
+```sh
+cargo test --features live-tests --test practice_read_only practice_transaction_evidence -- --ignored --nocapture
+```
+
+`OANDA_AFTER_TRANSACTION_ID` sets an exclusive numeric cursor and defaults to zero.
+The probe takes the last transaction ID from the account summary, reads older pages by ID
+range and reads the tail with `transactions_since_id`. It ignores newer activity beyond that bound.
+The probe is tested with synthetic transactions. It never submits orders.
+
+| Output | Meaning |
+| --- | --- |
+| Missing paths and decode failures | Counts by transaction type after comparing raw and re-encoded records recursively. An unreadable row does not hide later records. |
+| Conversion costs | Counts by fill reason, instrument and field path for absent, zero, nonzero or unreadable costs. Each opened, reduced or closed trade counts separately. |
+| Balance comparisons | Counts of matches, differences and unavailable comparisons against the previous stated balance. The base is `pl + financing - commission - guaranteedExecutionFee`. Each readable cost is also tried separately with both signs. |
+
+The report prints no account IDs, transaction IDs, balances, prices or amounts. A match does
+not establish a formula, especially when all observed costs are zero.

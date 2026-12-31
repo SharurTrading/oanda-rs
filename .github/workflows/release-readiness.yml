@@ -82,6 +82,9 @@ jobs:
           cargo audit --file Cargo.lock --deny warnings
           cargo audit --file tests/decimal-features/Cargo.lock --deny warnings
       - name: Crate package
-        run: cargo package --locked
+        run: |
+          cargo package --locked
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          cargo test --locked --all-features --manifest-path "target/package/oanda-client-$version/Cargo.toml" --target-dir target
       - name: Registry dry run
         run: cargo publish --dry-run --locked

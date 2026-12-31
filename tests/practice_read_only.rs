@@ -151,3 +151,23 @@ async fn practice_transaction_stream() {
         .expect("stream ended")
         .expect("stream record");
 }
+
+#[path = "practice_read_only/evidence.rs"]
+mod evidence;
+mod support;
+
+#[ignore = "requires explicit Practice credentials and OANDA_READ_ONLY_PROBE"]
+#[tokio::test]
+async fn practice_transaction_evidence() -> Result<(), &'static str> {
+    let (client, account) = armed();
+    let after = match std::env::var("OANDA_AFTER_TRANSACTION_ID") {
+        Err(std::env::VarError::NotPresent) => 0,
+        Ok(value) => value.parse().map_err(|_| "invalid transaction cursor")?,
+        Err(_) => return Err("invalid transaction cursor"),
+    };
+    let report = evidence::read(&client, &account, after).await?;
+    for (label, count) in report {
+        println!("{label} {count}");
+    }
+    Ok(())
+}

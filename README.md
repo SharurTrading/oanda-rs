@@ -177,13 +177,13 @@ environment variables set, run `cargo run --example practice_account`. Select
   trade, position, transaction, candle, and pricing methods. Responses include typed provider
   fields, typed rejection bodies, request IDs, and pagination metadata where documented.
 - A definitive rejection reports only what OANDA sent. Its `code` and `message` are `None` when
-  OANDA supplied no readable reason, and its typed `body` is a `Supplied<T>` that separates a body
+  OANDA supplied no readable reason, and its typed `body` is a `Supplied<Box<R>>` that separates a body
   OANDA did not send from one that arrived and could not be decoded. The client never invents a
   reason. Endpoint rejection bodies require their documented `errorMessage`; an unreadable or
   oversized definitive rejection body returns `RejectedUnreadable` with its status, observed
   request ID, and typed read error. These definitive outcomes do not fence the account.
   Upgrading from an earlier build: `Rejected::message` and `Error::Provider::message` are
-  now `Option<String>`, `Rejected::body` is `Supplied<R>`, and `acknowledge_reconciliation`
+  now `Option<String>`, `Rejected::body` is `Supplied<Box<R>>`, and `acknowledge_reconciliation`
   returns `Result` — match arms and acknowledgement call sites need updating. A response's
   `request_id` and `next_page` are likewise `Supplied`: `Undecoded` means OANDA offered a value
   this client could not read, which is a different fact from no value being offered.
@@ -192,18 +192,26 @@ environment variables set, run `cargo run --example practice_account`. Select
   status, `RequestID` and a `RedirectTarget` reduced to the `Location` scheme, host, port and
   path; userinfo, query and fragment are discarded. A redirected mutation was not executed, so it
   does not fence the account.
-- Every HTTP answer reported as an error (`Rejected`, `RejectedUnreadable`, `Error::Provider`,
+- Every HTTP answer reported as an error (`Rejected`, `RejectedUnreadable`, `ResponseUnreadable`, `Error::Provider`,
   `Error::ProviderUnreadable`, `Error::Redirected`, `Error::AmbiguousMutation`, `Error::ProviderRateLimited` and its invariant
-  variant) carries `ResponseDiagnostics`: the `Server`, `CF-RAY` and `cf-mitigated` headers as
+  variant) carries `ResponseDiagnostics`. Its `request_id` preserves the `RequestID` header as
+  `Supplied<RequestID>`, including absent and unreadable states. It also keeps the
+  `Server`, `CF-RAY` and `cf-mitigated` headers as
   received, so a caller can tell an edge network's answer, such as a bot-management challenge, from
   OANDA's own. `AmbiguousMutation` also carries the status that left it uncertain, or `None` when no
   response arrived. The client only reports these; it reads no cookies and never acts on a
   challenge.
 - Prices, units, balances, and other financial values use exact `rust_decimal::Decimal` values
-  parsed from OANDA decimal strings. Price-bucket liquidity also accepts JSON numbers exactly.
+  parsed from decimal strings or JSON numbers, including price-bucket liquidity.
+  `TradeCloseoutUnits` and `PositionCloseoutUnits` accept strings only, including for numeric
+  quantities. Both support `"ALL"`, and a position side also supports `"NONE"`.
   Required and optional financial fields reject nonrepresentable coefficient/scale values
   during deserialization rather than rounding them. Text that is not a plain decimal number,
   such as `1_2` or `1e-+2`, is refused rather than reinterpreted.
+  The recursive parser receives at most 35 bytes for 29 coefficient digits, a sign, a point
+  and a signed two-digit exponent. Longer spellings can still decode when removing leading zeros
+  from the integer or exponent is sufficient. All fractional digits count toward the 28-place
+  scale limit, including trailing zeros.
   Requests and serialized models write them as strings with the exact digits and scale, whatever
   `rust_decimal` features the rest of the build enables.
   Provider IDs and timestamps have dedicated types. `Timestamp` accepts RFC3339 and signed Unix
@@ -214,6 +222,8 @@ environment variables set, run `cargo run --example practice_account`. Select
   would name one returns `Error::InvalidIdentifier` with `InvalidIdKind::DotSegment` and sends
   nothing. They are still accepted at construction, in request bodies and queries, and in
   replies, so a reply that contains one decodes and keeps its evidence.
+  `transaction_details` also refuses `idrange`, `sinceid` and `stream` with
+  `InvalidIdKind::ReservedTransactionRoute`. These names select other endpoints.
 - REST response bodies are bounded. Clients built with the same `Admission` owner share
   local rate admission and provider cooldown, which honours both `Retry-After` forms RFC
   9110 defines. Clones also share that owner. Requests are single-attempt; a mutation is never
@@ -250,6 +260,8 @@ environment variables set, run `cargo run --example practice_account`. Select
   delivers that buffer's exact bytes to its [payload receiver](#recording-exact-payloads).
 - OANDA's [pricing stream](https://developer.oanda.com/rest-live-v20/pricing-ep/) is sampled at most
   four prices per second per instrument. It does not carry every price update.
+  With `include_home_conversions`, separate conversion records arrive as
+  `PriceStreamEvent::HomeConversions` in stream order. Avoid assuming a one-to-one pairing with prices.
 
 Read [SECURITY.md](https://github.com/SharurTrading/oanda-rs/blob/main/SECURITY.md) before handling credentials or mutations.
 
@@ -441,11 +453,11 @@ The deterministic tests exercise these SDK behaviors without credentials:
 | REST success and rejection contracts | [Operation matrix](https://github.com/SharurTrading/oanda-rs/blob/main/tests/operation_matrix.rs): method, path, query, headers and mutation bodies for all 30 REST operations |
 | Provider definitions and variants | [Definition fixtures](https://github.com/SharurTrading/oanda-rs/blob/main/tests/definition_wire.rs), [scalar enums](https://github.com/SharurTrading/oanda-rs/blob/main/tests/enum_variants.rs) and [tagged variants](https://github.com/SharurTrading/oanda-rs/blob/main/tests/tagged_variants.rs): 168 definitions, 503 enum values and 55 tagged variants |
 | Observed transaction shapes | [Close of a flat side](https://github.com/SharurTrading/oanda-rs/blob/main/tests/close_flat_side.rs): synthetic transactions in the shape a 2026-10-16 Practice close of a flat hedged side produced, decoded by id, since id, id range, from the transaction stream and inside the `close_position` rejection; the closeout fill re-encodes with its undocumented requested units and home-conversion costs intact. [Opening fill](https://github.com/SharurTrading/oanda-rs/blob/main/tests/open_fill.rs): a synthetic fill in the shape of 2026-10-12 Practice opening fills keeps the undocumented cost on `tradeOpened`, a stated zero apart from absence. [Undocumented order fields](https://github.com/SharurTrading/oanda-rs/blob/main/tests/undocumented_order_fields.rs): synthetic order reads and transactions in the shape of 2026-10-12 and 2026-12-22 Practice recordings keep `triggerMode`, `partialFill` and the closed trade of a cancelled exit, and stop details that state a `triggerMode` are refused before they are sent |
-| Financial precision | [Decimal fixtures](https://github.com/SharurTrading/oanda-rs/blob/main/tests/decimal_precision.rs): exact strings and numeric liquidity, with malformed and nonrepresentable values refused. [Feature combinations](https://github.com/SharurTrading/oanda-rs/blob/main/tests/decimal-features/tests/exact_amounts.rs): exact request bytes and model round trips while the build enables `serde-float`, `serde-arbitrary-precision` or both |
+| Financial precision | [Decimal fixtures](https://github.com/SharurTrading/oanda-rs/blob/main/tests/decimal_precision.rs): exact decimal strings and JSON numbers, with malformed and nonrepresentable values refused. [Feature combinations](https://github.com/SharurTrading/oanda-rs/blob/main/tests/decimal-features/tests/exact_amounts.rs): exact request bytes and model round trips while the build enables `serde-float`, `serde-arbitrary-precision` or both |
 | Stream delivery and failure | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs) and stream unit tests: fragmentation, heartbeats, malformed and oversized records, complete record loss preserving the ordered suffix, backlog bounds and HTTP/1.1; synchronous close/drain preserves the finite buffered prefix, explicit tails/errors, cancellation, slot reuse and sibling stream/REST access |
 | Exit reserve and runtime changes | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs) and client unit tests: shared-clone admission, cancel/trade-close/position-close capacity, runtime replacement and release, spent capacity and provider cooldown |
 | Cross-client transport admission | [Admission scope tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/admission_scope.rs) and admission unit tests: different credentials share stream leases, connector pacing and cooldown; established socket reuse, cancellation and independent owners |
-| Redirects and response diagnostics | [Redirect tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/redirects.rs): REST reads, mutations and stream opens answered with 3xx return `Error::Redirected` with a reduced target and request ID, never contact the target, and leave the account unfenced; rejections, refused stream opens (including unreadable refusal bodies), 429s and ambiguous mutations keep `Server`, `CF-RAY` and `cf-mitigated`, absence included, and an ambiguous mutation keeps its status and its fence |
+| Redirects and response diagnostics | [Redirect tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/redirects.rs): REST reads, mutations and stream opens answered with 3xx return `Error::Redirected` with a reduced target and request ID, never contact the target, and leave the account unfenced; rejections, refused stream opens (including unreadable refusal bodies), 429s and ambiguous mutations keep `RequestID`, `Server`, `CF-RAY` and `cf-mitigated`, absence included, and an ambiguous mutation keeps its status and its fence |
 | Exact payload capture | [Payload capture tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/payload_capture.rs) and payload and stream unit tests: exact bytes for successes, rejections, undecodable replies and stream records, marked partial and unread bodies, loss reported in place, and the same results, errors, fences and requests with capture off, on, full and with its receiver dropped |
 | Mutation uncertainty and rejection evidence | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs): single-attempt exits, account fences after ambiguous replies or timeouts, and supplied versus absent or undecodable provider evidence |
 
@@ -470,7 +482,8 @@ the checker offline. See [release-note monitoring](https://github.com/SharurTrad
 for the review and baseline-update procedure.
 
 Ignored, explicitly armed **read-only Practice** probes cover representative REST queries and
-both streams:
+both streams, and a [transaction evidence report](https://github.com/SharurTrading/oanda-rs/blob/main/docs/coverage.md#transaction-evidence).
+The report reads existing history and prints counts without account values.
 
 ```sh
 OANDA_READ_ONLY_PROBE=I_ACCEPT_READ_ONLY_PRACTICE \
@@ -478,7 +491,7 @@ OANDA_TOKEN=... OANDA_ACCOUNT_ID=... \
 cargo test --features live-tests --test practice_read_only -- --ignored
 ```
 
-All three read-only Practice probes passed on 2026-09-25. A separate, temporary probe placed a
+The three original read-only Practice probes passed on 2026-09-25. The history report has synthetic verification only. A separate, temporary probe placed a
 one-unit EUR/USD limit order well below the current bid, observed a price and heartbeat on the
 pricing stream, received creation and cancellation updates on the transaction stream, and verified
 the order's final state was `CANCELLED`. The temporary probe was removed; no mutation probe runs in

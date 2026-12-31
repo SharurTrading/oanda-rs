@@ -15,6 +15,11 @@ a typed serde error, and every `Option` field is `#[serde(default)]` with a malf
 failing to decode. `Decimal` fields deserialize through `deserialize_str`, so a JSON number for a
 price is a decode error rather than a float round trip. Those files needed no repair.
 
+> [!NOTE]
+> Correction on 2026-12-31. The statement above about refusing JSON numbers is incorrect.
+> Required and optional decimal fields accept both decimal strings and exact JSON numbers.
+> Trade and position closeout quantities require strings. The original audit text is preserved.
+
 ## Repaired in this change
 
 | Candidate | Owner and call-path invariant | Legitimate semantics, if any | Disposition |

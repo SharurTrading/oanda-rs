@@ -10,6 +10,27 @@ first public release.
 
 ## [Unreleased]
 
+- Breaking for callers that use the concrete error payload type. A definitive rejection now
+  carries `Supplied<Box<R>>`. Only a decoded body allocates space for the rejection model.
+  The endpoint signatures still return `OperationError<R>`.
+- Keep OANDA's `RequestID` in `ResponseDiagnostics` on REST and stream refusals, rate limits,
+  redirects and ambiguous mutations. A malformed body, read failure after headers, size limit
+  or unusable pagination link on a REST read now returns `OperationError::ResponseUnreadable`
+  with HTTP status, diagnostics and the original typed cause. This changes which variant to
+  match. A mutation whose success body cannot be decoded remains ambiguous.
+- Refuse the exact transaction route names `idrange`, `sinceid` and `stream` in
+  `transaction_details` before sending. Exhaustive matches on `InvalidIdKind` must also cover
+  `ReservedTransactionRoute`.
+- Deliver untagged pricing conversion records as `PriceStreamEvent::HomeConversions`.
+  `HomeConversions` gains optional `unrealized_account_gain` and `unrealized_account_loss`
+  fields observed on Practice. Code using struct literals must supply them.
+- Bound decimal parsing to 35 bytes after removing redundant integer and exponent padding.
+  Long runs of leading zeros no longer exhaust the stack in debug builds.
+- The packaged tests run without the OpenAPI snapshot. The two suites that compare against
+  that snapshot run in repository CI, which also tests the unpacked crate.
+- Add an ignored, read-only Practice history probe for missing transaction fields, conversion
+  costs and balance comparisons. The report contains counts and no account values.
+
 - Breaking behavior change. Explicit order cancellation and position or trade closes may be
   sent while another mutation is pending or the account needs reconciliation. Each is still
   single-attempt and subject to shared rate limits. Ordinary mutations remain blocked until
@@ -23,8 +44,8 @@ first public release.
   account is not fenced. A URL resolves these spellings as navigation, so
   `cancel_order` with the specifier `..` sent `PUT /v3/accounts/{account}/cancel`.
   `InvalidIdKind` gains the `DotSegment` variant, so code that matches it exhaustively needs a new
-  arm. Constructing an identifier and decoding a reply are unchanged: a reply that contains such
-  an identifier still decodes. Every other identifier keeps its exact path, including `@.`, `@..`
+  arm for each new variant. Constructing an identifier and decoding a reply are unchanged: a reply that contains such
+  an identifier still decodes. Apart from the reserved transaction routes, other identifiers keep their exact paths, including `@.`, `@..`
   and names that contain `/`, `\`, `%`, `?` or `#`, which are percent-encoded. `InvalidId` now
   converts into `Error`.
 - Add `Client::with_payload_capture(max_bytes)`, which derives a client handle and a

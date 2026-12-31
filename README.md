@@ -194,7 +194,9 @@ environment variables set, run `cargo run --example practice_account`. Select
   does not fence the account.
 - Every HTTP answer reported as an error (`Rejected`, `RejectedUnreadable`, `Error::Provider`,
   `Error::ProviderUnreadable`, `Error::Redirected`, `Error::AmbiguousMutation`, `Error::ProviderRateLimited` and its invariant
-  variant) carries `ResponseDiagnostics`: the `Server`, `CF-RAY` and `cf-mitigated` headers as
+  variant) carries `ResponseDiagnostics`. Its `request_id` preserves the `RequestID` header as
+  `Supplied<RequestID>`, including absent and unreadable states. It also keeps the
+  `Server`, `CF-RAY` and `cf-mitigated` headers as
   received, so a caller can tell an edge network's answer, such as a bot-management challenge, from
   OANDA's own. `AmbiguousMutation` also carries the status that left it uncertain, or `None` when no
   response arrived. The client only reports these; it reads no cookies and never acts on a
@@ -455,7 +457,7 @@ The deterministic tests exercise these SDK behaviors without credentials:
 | Stream delivery and failure | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs) and stream unit tests: fragmentation, heartbeats, malformed and oversized records, complete record loss preserving the ordered suffix, backlog bounds and HTTP/1.1; synchronous close/drain preserves the finite buffered prefix, explicit tails/errors, cancellation, slot reuse and sibling stream/REST access |
 | Exit reserve and runtime changes | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs) and client unit tests: shared-clone admission, cancel/trade-close/position-close capacity, runtime replacement and release, spent capacity and provider cooldown |
 | Cross-client transport admission | [Admission scope tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/admission_scope.rs) and admission unit tests: different credentials share stream leases, connector pacing and cooldown; established socket reuse, cancellation and independent owners |
-| Redirects and response diagnostics | [Redirect tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/redirects.rs): REST reads, mutations and stream opens answered with 3xx return `Error::Redirected` with a reduced target and request ID, never contact the target, and leave the account unfenced; rejections, refused stream opens (including unreadable refusal bodies), 429s and ambiguous mutations keep `Server`, `CF-RAY` and `cf-mitigated`, absence included, and an ambiguous mutation keeps its status and its fence |
+| Redirects and response diagnostics | [Redirect tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/redirects.rs): REST reads, mutations and stream opens answered with 3xx return `Error::Redirected` with a reduced target and request ID, never contact the target, and leave the account unfenced; rejections, refused stream opens (including unreadable refusal bodies), 429s and ambiguous mutations keep `RequestID`, `Server`, `CF-RAY` and `cf-mitigated`, absence included, and an ambiguous mutation keeps its status and its fence |
 | Exact payload capture | [Payload capture tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/payload_capture.rs) and payload and stream unit tests: exact bytes for successes, rejections, undecodable replies and stream records, marked partial and unread bodies, loss reported in place, and the same results, errors, fences and requests with capture off, on, full and with its receiver dropped |
 | Mutation uncertainty and rejection evidence | [Client contract tests](https://github.com/SharurTrading/oanda-rs/blob/main/tests/client_contract.rs): single-attempt exits, account fences after ambiguous replies or timeouts, and supplied versus absent or undecodable provider evidence |
 

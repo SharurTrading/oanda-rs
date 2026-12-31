@@ -230,6 +230,7 @@ async fn a_read_rejection_carries_the_edge_diagnostics() {
     let (url, task) = server(answer(
         "520 Unknown Error",
         &[
+            "RequestID: test-42",
             "Server: cloudflare",
             "CF-RAY: 8f00000000000001-SYD",
             "Set-Cookie: __cf_bm=cookie-value",
@@ -249,6 +250,10 @@ async fn a_read_rejection_carries_the_edge_diagnostics() {
     else {
         panic!("expected a rejection: {error:?}")
     };
+    assert_eq!(
+        diagnostics.request_id,
+        Supplied::Decoded(RequestID::new("test-42").expect("id"))
+    );
     assert_eq!(diagnostics.server, decoded("cloudflare"));
     assert_eq!(diagnostics.ray_id, decoded("8f00000000000001-SYD"));
     assert_eq!(diagnostics.mitigated, Supplied::Absent);
@@ -311,7 +316,11 @@ async fn an_unreadable_rejection_body_keeps_the_edge_diagnostics() {
 async fn a_refused_stream_open_carries_the_edge_diagnostics() {
     let (url, task) = server(answer(
         "403 Forbidden",
-        &["Server: cloudflare", "cf-mitigated: challenge"],
+        &[
+            "RequestID: test-42",
+            "Server: cloudflare",
+            "cf-mitigated: challenge",
+        ],
     ))
     .await;
     let client = fixture_client(url);
@@ -326,6 +335,10 @@ async fn a_refused_stream_open_carries_the_edge_diagnostics() {
     else {
         panic!("expected a provider refusal: {error:?}")
     };
+    assert_eq!(
+        diagnostics.request_id,
+        Supplied::Decoded(RequestID::new("test-42").expect("id"))
+    );
     assert_eq!(diagnostics.server, decoded("cloudflare"));
     assert_eq!(diagnostics.mitigated, decoded("challenge"));
     assert_eq!(diagnostics.ray_id, Supplied::Absent);
@@ -355,7 +368,11 @@ async fn a_refused_stream_open_without_edge_headers_has_absent_diagnostics() {
 async fn a_mutation_answered_by_the_edge_stays_ambiguous_and_carries_its_diagnostics() {
     let (url, task) = server(answer(
         "520 Unknown Error",
-        &["Server: cloudflare", "CF-RAY: 8f00000000000002-SYD"],
+        &[
+            "RequestID: test-42",
+            "Server: cloudflare",
+            "CF-RAY: 8f00000000000002-SYD",
+        ],
     ))
     .await;
     let client = fixture_client(url);
@@ -373,6 +390,10 @@ async fn a_mutation_answered_by_the_edge_stays_ambiguous_and_carries_its_diagnos
     };
     assert_eq!(account.as_str(), "101-001-1-001");
     assert_eq!(status, Some(520));
+    assert_eq!(
+        diagnostics.request_id,
+        Supplied::Decoded(RequestID::new("test-42").expect("id"))
+    );
     assert_eq!(diagnostics.server, decoded("cloudflare"));
     assert_eq!(diagnostics.ray_id, decoded("8f00000000000002-SYD"));
     assert_eq!(diagnostics.mitigated, Supplied::Absent);
@@ -430,6 +451,7 @@ async fn a_mutation_without_a_response_is_ambiguous_without_a_status() {
     else {
         panic!("expected an ambiguous mutation without a status: {error:?}")
     };
+    assert_eq!(diagnostics.request_id, Supplied::Absent);
     assert_eq!(**diagnostics, ResponseDiagnostics::default());
     task.await.expect("server");
 }
@@ -439,6 +461,7 @@ async fn a_rate_limited_answer_carries_the_edge_diagnostics() {
     let (url, task) = server(answer(
         "429 Too Many Requests",
         &[
+            "RequestID: test-42",
             "Server: cloudflare",
             "CF-RAY: 8f00000000000003-SYD",
             "Retry-After: 1",
@@ -453,6 +476,10 @@ async fn a_rate_limited_answer_carries_the_edge_diagnostics() {
     let OperationError::Client(Error::ProviderRateLimited { ref diagnostics }) = error else {
         panic!("expected a provider rate limit: {error:?}")
     };
+    assert_eq!(
+        diagnostics.request_id,
+        Supplied::Decoded(RequestID::new("test-42").expect("id"))
+    );
     assert_eq!(diagnostics.server, decoded("cloudflare"));
     assert_eq!(diagnostics.ray_id, decoded("8f00000000000003-SYD"));
     assert_eq!(diagnostics.mitigated, Supplied::Absent);

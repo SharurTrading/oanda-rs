@@ -353,9 +353,8 @@ impl Client {
         let recording = self.recording(operation, path, &response);
         if !response.status().is_success() {
             let mut received = ResponseBody::new(recording);
-            let request_id = crate::client::supplied_header(response.headers(), "RequestID");
             if response.status().is_redirection() {
-                return Err(crate::client::redirected(&response, request_id));
+                return Err(crate::client::redirected(&response));
             }
             let status = response.status().as_u16();
             let diagnostics =
@@ -365,7 +364,7 @@ impl Client {
                 .await
                 .map_err(|source| Error::ProviderUnreadable {
                     status,
-                    request_id,
+                    request_id: diagnostics.request_id.clone(),
                     diagnostics: diagnostics.clone(),
                     source: Box::new(source),
                 })?;

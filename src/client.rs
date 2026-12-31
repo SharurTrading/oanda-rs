@@ -393,7 +393,6 @@ impl Client {
                     None => Error::Transport(e.to_string()),
                 })?;
         let status = response.status();
-        let request_id = supplied_header(response.headers(), "RequestID");
         // From here every way out of this call, cancellation included, delivers the body.
         let mut received =
             ResponseBody::new(self.recording(parts.operation, parts.path, &response));
@@ -402,7 +401,7 @@ impl Client {
             if let Some(ref mut guard) = guard {
                 guard.disarm();
             }
-            return Err(redirected(&response, request_id).into());
+            return Err(redirected(&response).into());
         }
         let diagnostics = Box::new(ResponseDiagnostics::from_headers(response.headers()));
         let next_page = if status.is_success() {
@@ -433,7 +432,7 @@ impl Client {
                 if definitive_rejection {
                     OperationError::RejectedUnreadable {
                         status: status.as_u16(),
-                        request_id: request_id.clone(),
+                        request_id: diagnostics.request_id.clone(),
                         diagnostics: diagnostics.clone(),
                         source: error,
                     }
@@ -461,7 +460,7 @@ impl Client {
             }
             return Ok(ApiResponse {
                 body: value,
-                request_id,
+                request_id: diagnostics.request_id,
                 // Pagination does not determine a successfully decoded mutation outcome.
                 // Refuse to expose an unsafe link while preserving the accepted result.
                 next_page: if mutation_account.is_some() {
@@ -808,12 +807,13 @@ fn query_atom(value: &serde_json::Value) -> Result<String> {
 }
 
 /// The typed outcome of an HTTP 3xx answer, which this client never follows.
-pub(crate) fn redirected(response: &reqwest::Response, request_id: Supplied<RequestID>) -> Error {
+pub(crate) fn redirected(response: &reqwest::Response) -> Error {
+    let diagnostics = Box::new(ResponseDiagnostics::from_headers(response.headers()));
     Error::Redirected {
         status: response.status().as_u16(),
         location: RedirectTarget::from_headers(response.url(), response.headers()),
-        request_id,
-        diagnostics: Box::new(ResponseDiagnostics::from_headers(response.headers())),
+        request_id: diagnostics.request_id.clone(),
+        diagnostics,
     }
 }
 

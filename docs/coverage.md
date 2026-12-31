@@ -130,8 +130,8 @@ decoded (`Decoded`), and one that arrived but did not match the documented shape
 body cannot be read is `Error::ProviderUnreadable` with its status, request ID, diagnostics and
 typed read error. Neither path substitutes a
 message OANDA did not write, and a caller reconciling a refused mutation can tell a reject
-transaction it has already accounted for from one it is missing. `ApiResponse::request_id` and
-`::next_page` carry the same three-state evidence: `Undecoded` reports a header OANDA sent that
+transaction it has already accounted for from one it is missing. `ResponseDiagnostics::request_id`,
+`ApiResponse::request_id` and `ApiResponse::next_page` carry the same three-state evidence: `Undecoded` reports a header OANDA sent that
 this client could not read, never no header at all.
 
 ## Rejection typing

@@ -3,10 +3,10 @@
 
 //! Response headers that say which layer of the network answered a request.
 
-use crate::Supplied;
+use crate::{RequestID, Supplied};
 use reqwest::header::{HeaderMap, SERVER};
 
-/// Diagnostic response headers carried on a non-success answer.
+/// Diagnostic response headers carried on an HTTP error or ambiguous mutation.
 ///
 /// An answer can come from OANDA's own servers or from an edge network in front
 /// of them, such as a content-delivery or bot-management layer. These headers
@@ -19,6 +19,8 @@ use reqwest::header::{HeaderMap, SERVER};
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ResponseDiagnostics {
+    /// OANDA's `RequestID`, also `Undecoded` for text that is not a valid identifier.
+    pub request_id: Supplied<RequestID>,
     /// The `Server` header, naming the software or network that answered.
     pub server: Supplied<String>,
     /// The `CF-RAY` header, an edge network's identifier for this request.
@@ -31,6 +33,7 @@ pub struct ResponseDiagnostics {
 impl ResponseDiagnostics {
     pub(crate) fn from_headers(headers: &HeaderMap) -> Self {
         Self {
+            request_id: crate::client::supplied_header(headers, "RequestID"),
             server: text_header(headers, SERVER.as_str()),
             ray_id: text_header(headers, "cf-ray"),
             mitigated: text_header(headers, "cf-mitigated"),
@@ -42,6 +45,7 @@ impl Default for ResponseDiagnostics {
     /// No diagnostic header was received.
     fn default() -> Self {
         Self {
+            request_id: Supplied::Absent,
             server: Supplied::Absent,
             ray_id: Supplied::Absent,
             mitigated: Supplied::Absent,
@@ -93,10 +97,15 @@ mod tests {
     fn missing_headers_are_absent_and_unreadable_ones_undecoded() {
         let mut headers = HeaderMap::new();
         headers.insert(
+            "RequestID",
+            HeaderValue::from_bytes(b"bad\xff").expect("opaque ID"),
+        );
+        headers.insert(
             SERVER,
             HeaderValue::from_bytes(b"edge\xff").expect("opaque header"),
         );
         let diagnostics = ResponseDiagnostics::from_headers(&headers);
+        assert_eq!(diagnostics.request_id, Supplied::Undecoded);
         assert_eq!(diagnostics.server, Supplied::Undecoded);
         assert_eq!(diagnostics.ray_id, Supplied::Absent);
         assert_eq!(diagnostics.mitigated, Supplied::Absent);

@@ -17,6 +17,9 @@ include = [
     "/examples/**",
     "/src/**",
     "/tests/**",
+    # These two suites compare against the repository-only OpenAPI snapshot.
+    "!/tests/enum_variants.rs",
+    "!/tests/tagged_variants.rs",
     "/CHANGELOG.md",
     "/Cargo.lock",
     "/Cargo.toml",

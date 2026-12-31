@@ -53,7 +53,10 @@ jobs:
       - name: Offline Python tool tests
         run: python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Package verification
-        run: cargo package --locked
+        run: |
+          cargo package --locked
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          cargo test --locked --all-features --manifest-path "target/package/oanda-client-$version/Cargo.toml" --target-dir target
 
   supply-chain:
     runs-on: ubuntu-latest

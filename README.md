@@ -11,7 +11,7 @@ SPDX-License-Identifier: MIT-0
 [![MSRV: Rust 1.95.0](https://img.shields.io/badge/MSRV-Rust%201.95.0-blue.svg?logo=rust)](https://github.com/SharurTrading/oanda-rs/blob/main/rust-toolchain.toml)
 [![license: MIT-0](https://img.shields.io/badge/license-MIT--0-blue.svg)](https://github.com/SharurTrading/oanda-rs/blob/main/LICENSE)
 [![v20 operations: 32/32 typed](https://img.shields.io/badge/v20%20operations-32%2F32%20typed-brightgreen.svg)](https://github.com/SharurTrading/oanda-rs/blob/main/docs/coverage.json)
-[![Offline tests: 153 passed locally](https://img.shields.io/badge/offline%20tests-153%20passed%20locally-brightgreen.svg)](#testing-status)
+[![Offline tests: 222 passed locally](https://img.shields.io/badge/offline%20tests-222%20passed%20locally-brightgreen.svg)](#testing-status)
 [![Practice probes: 3 passed on 2026-09-25](https://img.shields.io/badge/Practice%20probes-3%20passed%20%7C%202026--09--25-brightgreen.svg)](#testing-status)
 [![Practice observations: recorded October 2026](https://img.shields.io/badge/Practice%20observations-recorded%20October%202026-blue.svg)](https://github.com/SharurTrading/oanda-rs/blob/main/docs/behaviour-guide.md)
 
@@ -22,25 +22,15 @@ SPDX-License-Identifier: MIT-0
 
 An async, provider-native Rust client for the [OANDA REST-v20 API](https://developer.oanda.com/rest-live-v20/introduction/).
 The Cargo package and import name are `oanda-client` and `oanda_client`; `-rs` belongs to the
-repository name. This is an independent, unofficial client, unaffiliated with OANDA. It is designed
-as an inner provider client that `SharurPlatform` can later consume through its own adapter. The
-adapter is outside this repository.
+repository name. This is an independent, unofficial client, unaffiliated with OANDA.
 
 The project is licensed under [MIT No Attribution (MIT-0)](https://github.com/SharurTrading/oanda-rs/blob/main/LICENSE). The minimum supported Rust
 version is **1.95.0**.
 
-Version **5.0.0** follows Semantic Versioning. It moves the timestamp surface to `jiff::Timestamp`:
-`Timestamp::new`, `Timestamp::into_inner` and the `From` conversion change type, and
-`InvalidTimestamp` gains the `LeapSecond` variant, so code on those surfaces needs downstream
-source changes ([Upgrading from 4.x](#upgrading-from-4x)). It also adds `ClientBuilder::wall_clock`
-for applications that supply the UTC clock used to interpret an HTTP-date `Retry-After`. The 4.0.0
-error-surface changes (typed redirects and response diagnostics on every HTTP answer reported as an
-error) are covered by [Upgrading from 3.x](#upgrading-from-3x). Public API changes
-that require downstream source changes use a new major version; additive APIs and fixes use
-minor and patch releases.
-Provider contract changes can still require callers to update operational behavior, so review the
-[changelog](https://github.com/SharurTrading/oanda-rs/blob/main/CHANGELOG.md) before upgrading and keep recovery around ambiguous money-moving
-outcomes.
+Version **6.0.0** changes explicit exit and reconciliation behavior, error handling and several
+public models. Read [Upgrading from 5.x](#upgrading-from-5x) and the
+[changelog](https://github.com/SharurTrading/oanda-rs/blob/main/CHANGELOG.md) before upgrading.
+This project follows Semantic Versioning.
 
 ## Status
 
@@ -66,20 +56,39 @@ fallbacks and swallowed failures, with a disposition for every candidate.
 ## Installation
 
 ```sh
-cargo add oanda-client@5
+cargo add oanda-client@6
 ```
 
 Or add the current major release directly:
 
 ```toml
 [dependencies]
-oanda-client = "5"
+oanda-client = "6"
 ```
 
 The complete public API is available on [docs.rs](https://docs.rs/oanda-client).
 
 The crate uses Rust edition 2024 and exposes capability modules for accounts, orders, trades,
 positions, transactions, pricing, instruments, transport, and primitives.
+
+## Upgrading from 5.x
+
+> [!IMPORTANT]
+> An explicit cancel, trade close or position close can now be sent while another mutation
+> is in flight or an earlier result remains uncertain. A successful exit does not resolve
+> that uncertainty. Ordinary mutations remain blocked until uncertain outcomes are reconciled.
+
+| If your application uses | Change for 6.0.0 |
+| --- | --- |
+| Concurrent exits and account reads | Call `client.begin_reconciliation(&account)?` before reading. Call `acknowledge()` on that result after reconciling. If an exit created newer uncertainty, reconcile it before resuming ordinary mutations. |
+| Typed rejection bodies | Match `Supplied::Decoded(body)` as before. The value is now `Box<R>`. Use `*body` for an owned `R` or `body.as_ref()` for a reference. |
+| REST read errors | Match `OperationError::ResponseUnreadable { status, diagnostics, source }` for an unreadable response body or invalid next link. Inspect `source` for the original error and `diagnostics.request_id` for the provider reference. |
+| Identifier errors | Handle `InvalidIdKind::DotSegment` and `ReservedTransactionRoute`. A refused path sends no request. |
+| Order literals and stop details | Supply the new optional order fields listed in the changelog. Clear `trigger_mode` on stop details copied into requests. |
+| Pricing conversions | Handle `PriceStreamEvent::HomeConversions` separately from prices. Supply `unrealized_account_gain` and `unrealized_account_loss` in `HomeConversions` literals. |
+| Serialized amounts | Expect decimal strings even if another dependency enables `serde-float`. Remove separators and doubled exponent signs from decimal input. |
+
+Earlier callers should also review [Upgrading from 4.x](#upgrading-from-4x).
 
 ## Upgrading from 4.x
 
@@ -429,18 +438,14 @@ and traffic on the same egress address.
 
 ## Testing status
 
-The badges distinguish deterministic test results, documented API coverage, and dated
-Practice observations. The [successful CI run on 2026-11-28](https://github.com/SharurTrading/oanda-rs/actions/runs/46092783835)
-at [commit `b8acf00`](https://github.com/SharurTrading/oanda-rs/commit/b8acf00300d07e4cace31f3afd80a6430cca6bd6)
-passed 153 Rust tests and left 3 live probes ignored. The current
-local suite passes the same **153 credential-free Rust tests, including three README doctests** with **3 live probes ignored**. The static
-test-count badge records the local suite; it is not a count of operations or authenticated venue
-tests.
+The local release checks on 2026-12-31 passed **222 credential-free Rust tests**.
+Four authenticated Practice probes were ignored. The dated Practice observations below
+cover only the operations exercised on those accounts.
 
 | Evidence | Verified scope | Result and date |
 | --- | --- | --- |
-| Credential-free Rust tests | Unit and synthetic loopback tests, including the checks below | 150 unit/integration tests and 3 README doctests passed locally on 2026-11-29 and in the linked CI run of 2026-11-28; 3 live probes ignored |
-| Coverage ledger | 30 REST operations, 2 streams and 168 named definitions | 32/32 operations and 168/168 definitions marked tested by the offline ledger check in that run |
+| Credential-free Rust tests | Unit and synthetic loopback tests, including the checks below | 217 unit and integration tests plus 5 doctests passed locally on 2026-12-31 |
+| Coverage ledger | 30 REST operations, 2 streams and 168 named definitions | 32/32 operations and 168/168 definitions marked tested by the local ledger check on 2026-12-31 |
 | Authenticated read-only Practice probes | Account list and summary, EUR/USD pricing, and one record from each stream | 3 passed on 2026-09-25, as recorded in the [probe notes](https://github.com/SharurTrading/oanda-rs/blob/main/docs/coverage.md#authenticated-probes) |
 | Practice observations while building an integration | Order fills in both account modes, stream open behaviour and timing, transaction-stream fill and replace events, P/L precision | Recorded October 2026 with per-fact source tags in the [behaviour guide](https://github.com/SharurTrading/oanda-rs/blob/main/docs/behaviour-guide.md); small-sample observations, untested on Live |
 | One-off Practice mutation probe | One-unit EUR/USD limit-order creation, pending state and cancellation, with stream updates | Passed on 2026-09-25; temporary probe source removed |
@@ -467,7 +472,9 @@ stream recovery to its caller.
 
 Normal CI needs no OANDA credentials. It runs formatting, Clippy, tests, documentation, package
 verification, dependency and license checks, full-history secret scanning, and the offline coverage
-check on Rust 1.95. Clippy uses pedantic warnings as errors. The manual release-readiness workflow
+check on Rust 1.101.0. CI tests the unpacked crate as well as the repository. The two suites
+that compare against the pinned `OpenAPI` snapshot run only in the repository. Clippy uses
+pedantic warnings as errors. The manual release-readiness workflow
 repeats the Rust, coverage, and supply-chain checks, checks the requested version, and runs a
 crates.io publish dry run; it does not publish a release. Dependabot checks Cargo and GitHub
 Actions updates weekly. The 30 REST methods have deterministic loopback success and rejection

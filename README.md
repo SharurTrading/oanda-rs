@@ -11,7 +11,7 @@ SPDX-License-Identifier: MIT-0
 [![MSRV: Rust 1.95.0](https://img.shields.io/badge/MSRV-Rust%201.95.0-blue.svg?logo=rust)](https://github.com/SharurTrading/oanda-rs/blob/main/rust-toolchain.toml)
 [![license: MIT-0](https://img.shields.io/badge/license-MIT--0-blue.svg)](https://github.com/SharurTrading/oanda-rs/blob/main/LICENSE)
 [![v20 operations: 32/32 typed](https://img.shields.io/badge/v20%20operations-32%2F32%20typed-brightgreen.svg)](https://github.com/SharurTrading/oanda-rs/blob/main/docs/coverage.json)
-[![Offline tests: 230 passed locally](https://img.shields.io/badge/offline%20tests-230%20passed%20locally-brightgreen.svg)](#testing-status)
+[![Offline tests: 234 passed locally](https://img.shields.io/badge/offline%20tests-234%20passed%20locally-brightgreen.svg)](#testing-status)
 [![Practice probes: 3 passed on 2026-09-25](https://img.shields.io/badge/Practice%20probes-3%20passed%20%7C%202026--09--25-brightgreen.svg)](#testing-status)
 [![Practice observations: recorded October 2026](https://img.shields.io/badge/Practice%20observations-recorded%20October%202026-blue.svg)](https://github.com/SharurTrading/oanda-rs/blob/main/docs/behaviour-guide.md)
 
@@ -85,6 +85,8 @@ positions, transactions, pricing, instruments, transport, and primitives.
 | REST read errors | Match `OperationError::ResponseUnreadable { status, diagnostics, source }` for body read failures outside definitive rejections, invalid success bodies and readable but unusable next links. Inspect `diagnostics.request_id` for the provider reference. |
 | Rejections and pagination | A truncated definitive rejection still returns `RejectedUnreadable`. Malformed rejection JSON returns `Rejected` with an `Undecoded` body. A non-text Link header leaves `next_page` as `Supplied::Undecoded`. |
 | Stream rate limits | Match `Error::ProviderRateLimited { .. }` for an HTTP 429 on stream open. New streams wait for the same cooldown as REST reads. |
+| Trade close rejections | Handle `MarketOrderRejectTransaction.instrument` as an `Option`. The requested trade can be the only identity supplied. |
+| Financing and dividend literals | Supply optional `home_conversion_cost` on financing and dividend adjustment records, including nested details. Financing records also take `base_home_conversion_cost`. |
 | Identifier errors | Handle `InvalidIdKind::DotSegment` and `ReservedTransactionRoute`. A refused path sends no request. |
 | Order literals and stop details | Supply the new optional order fields listed in the changelog. Clear `trigger_mode` on stop details copied into requests. |
 | Pricing conversions | Handle `PriceStreamEvent::HomeConversions` separately from prices. Supply `unrealized_account_gain` and `unrealized_account_loss` in `HomeConversions` literals. |
@@ -443,13 +445,13 @@ and traffic on the same egress address.
 
 ## Testing status
 
-The local release checks on 2026-12-31 passed **230 credential-free Rust tests**.
+The local release checks on 2026-12-31 passed **234 credential-free Rust tests**.
 Four authenticated Practice probes were ignored. The dated Practice observations below
 cover only the operations exercised on those accounts.
 
 | Evidence | Verified scope | Result and date |
 | --- | --- | --- |
-| Credential-free Rust tests | Unit and synthetic loopback tests, including the checks below | 225 unit and integration tests plus 5 doctests passed locally on 2026-12-31 |
+| Credential-free Rust tests | Unit and synthetic loopback tests, including the checks below | 229 unit and integration tests plus 5 doctests passed locally on 2026-12-31 |
 | Coverage ledger | 30 REST operations, 2 streams and 168 named definitions | 32/32 operations and 168/168 definitions marked tested by the local ledger check on 2026-12-31 |
 | Authenticated read-only Practice probes | Account list and summary, EUR/USD pricing, and one record from each stream | 3 passed on 2026-09-25, as recorded in the [probe notes](https://github.com/SharurTrading/oanda-rs/blob/main/docs/coverage.md#authenticated-probes) |
 | Practice observations while building an integration | Order fills in both account modes, stream open behaviour and timing, transaction-stream fill and replace events, P/L precision | Recorded October 2026 with per-fact source tags in the [behaviour guide](https://github.com/SharurTrading/oanda-rs/blob/main/docs/behaviour-guide.md); small-sample observations, untested on Live |
